@@ -9,25 +9,56 @@
 <body>
   <header class="topbar">
     <div class="container topbar-content">
-      <div class="brand">
-        <div class="brand-logo">FB</div>
-        <div>
-          <h1>FinBank</h1>
-          <span>Controle de Cartões, Fixos e Renda</span>
+      <div class="topbar-left">
+        <div class="data-menu-wrapper">
+          <button
+            type="button"
+            id="btnToggleDataMenu"
+            class="btn btn-outline data-menu-trigger"
+            aria-expanded="false"
+            aria-controls="dataActionsDrawer"
+            title="Abrir opções de planilha e reset"
+          >
+            &#9776; Dados e Planilha
+          </button>
+
+          <div
+            id="dataActionsDrawer"
+            class="data-actions-drawer hidden"
+            role="dialog"
+            aria-label="Opções de Dados e Planilha"
+          >
+            <div class="data-drawer-header">
+              <strong>Dados e Planilha</strong>
+              <button
+                type="button"
+                id="btnCloseDataMenu"
+                class="btn-close"
+                aria-label="Fechar menu de dados e planilha"
+              >&times;</button>
+            </div>
+            <button type="button" id="btnExportCsv" class="btn btn-outline">Exportar Excel (.csv)</button>
+            <label for="inputImportCsv" class="btn btn-outline">Importar Excel (.csv)</label>
+            <input type="file" id="inputImportCsv" accept=".csv" hidden />
+            <button type="button" id="btnResetDemo" class="btn btn-ghost" title="Limpar ou restaurar dados">Zerar Dados</button>
+          </div>
         </div>
       </div>
 
-      <div class="month-nav">
+      <div class="brand topbar-center">
+        <div class="brand-main">
+          <div class="brand-logo">FB</div>
+          <div class="brand-titles">
+            <h1>FinBank</h1>
+            <span>Controle de Cartões, Fixos e Renda</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="month-nav topbar-right">
         <button type="button" id="btnPrevMonth" class="btn-icon" title="Mês anterior">&#9664;</button>
         <span id="currentMonthLabel" class="month-label">Novembro 2026</span>
         <button type="button" id="btnNextMonth" class="btn-icon" title="Próximo mês">&#9654;</button>
-      </div>
-
-      <div class="excel-actions">
-        <button type="button" id="btnExportCsv" class="btn btn-outline">Exportar Excel (.csv)</button>
-        <label for="inputImportCsv" class="btn btn-outline">Importar Excel (.csv)</label>
-        <input type="file" id="inputImportCsv" accept=".csv" hidden />
-        <button type="button" id="btnResetDemo" class="btn btn-ghost" title="Limpar ou restaurar dados">Zerar Dados</button>
       </div>
     </div>
   </header>
@@ -283,6 +314,28 @@
         </label>
         <button type="submit" class="btn btn-success full-width">Salvar Ganho</button>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Confirmar Zerar Dados -->
+  <div id="modalResetConfirm" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Zerar todos os dados?</h3>
+        <button type="button" class="btn-close" data-close-modal="modalResetConfirm">&times;</button>
+      </div>
+      <div class="modal-form">
+        <p class="panel-subtitle" style="margin-bottom: 4px; color: var(--text);">
+          Tem certeza de que deseja apagar todos os cartões, compras, cobranças fixas e ganhos?
+        </p>
+        <p class="helper-text" style="color: #f87171;">
+          <strong>Atenção:</strong> Essa ação não pode ser revertida.
+        </p>
+        <div class="form-row" style="margin-top: 8px;">
+          <button type="button" id="btnCancelReset" class="btn btn-secondary">Cancelar</button>
+          <button type="button" id="btnConfirmReset" class="btn btn-danger">Sim</button>
+        </div>
+      </div>
     </div>
   </div>
 

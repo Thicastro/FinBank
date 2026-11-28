@@ -116,20 +116,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function setSyncStatus(text, isError = false) {
     let badge = document.getElementById('cloudSyncStatus');
-    if (!badge) {
-      const brand = document.querySelector('.brand > div');
-      if (brand) {
-        badge = document.createElement('small');
-        badge.id = 'cloudSyncStatus';
-        badge.style.display = 'block';
-        badge.style.fontSize = '0.72rem';
-        badge.style.marginTop = '2px';
-        brand.appendChild(badge);
-      }
+    const brandContainer = document.querySelector('.brand');
+
+    if (!badge && brandContainer) {
+      badge = document.createElement('div');
+      badge.id = 'cloudSyncStatus';
+      badge.className = 'sync-badge';
+      brandContainer.appendChild(badge);
     }
+
     if (badge) {
-      badge.textContent = text;
+      badge.textContent = `● ${text}`;
       badge.style.color = isError ? '#f87171' : '#34d399';
+      badge.style.borderColor = isError
+        ? 'rgba(248, 113, 113, 0.35)'
+        : 'rgba(52, 211, 153, 0.35)';
     }
   }
 
@@ -160,7 +161,7 @@ document.addEventListener('DOMContentLoaded', () => {
         state = normalizeState(cloudData);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         renderAll();
-        setSyncStatus('Sincronizado com Google Sheets');
+        setSyncStatus('Sincronizado');
       }
     } catch (err) {
       console.error('Falha ao carregar dados da nuvem:', err);
@@ -198,6 +199,45 @@ document.addEventListener('DOMContentLoaded', () => {
   function closeModal(id) {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
+  }
+
+  // Tela de Dados e Planilha (fixa à esquerda, abre ao clicar)
+  const btnToggleDataMenu = document.getElementById('btnToggleDataMenu');
+  const btnCloseDataMenu = document.getElementById('btnCloseDataMenu');
+  const dataActionsDrawer = document.getElementById('dataActionsDrawer');
+
+  function setDataDrawerOpen(open) {
+    if (!btnToggleDataMenu || !dataActionsDrawer) return;
+    dataActionsDrawer.classList.toggle('hidden', !open);
+    btnToggleDataMenu.setAttribute('aria-expanded', String(open));
+  }
+
+  if (btnToggleDataMenu && dataActionsDrawer) {
+    btnToggleDataMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isOpen = !dataActionsDrawer.classList.contains('hidden');
+      setDataDrawerOpen(!isOpen);
+    });
+
+    if (btnCloseDataMenu) {
+      btnCloseDataMenu.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setDataDrawerOpen(false);
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      const wrapper = e.target.closest('.data-menu-wrapper');
+      if (!wrapper && !dataActionsDrawer.classList.contains('hidden')) {
+        setDataDrawerOpen(false);
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !dataActionsDrawer.classList.contains('hidden')) {
+        setDataDrawerOpen(false);
+      }
+    });
   }
 
   // Eventos dos botões do topo e ações rápidas
@@ -348,13 +388,21 @@ document.addEventListener('DOMContentLoaded', () => {
   // Filtro de cartão na tabela
   document.getElementById('filterCardSelect').addEventListener('change', renderAll);
 
-  // Zerar dados
+  // Zerar dados via pop-up (modal) de confirmação irreversível
   document.getElementById('btnResetDemo').addEventListener('click', () => {
-    if (confirm('Deseja limpar todos os dados cadastrados para começar do zero?')) {
-      state = getEmptyState();
-      saveState();
-      renderAll();
-    }
+    setDataDrawerOpen(false);
+    openModal('modalResetConfirm');
+  });
+
+  document.getElementById('btnCancelReset').addEventListener('click', () => {
+    closeModal('modalResetConfirm');
+  });
+
+  document.getElementById('btnConfirmReset').addEventListener('click', () => {
+    state = getEmptyState();
+    saveState();
+    renderAll();
+    closeModal('modalResetConfirm');
   });
 
   // Popular selects de cartões
@@ -714,6 +762,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Exportação para Excel (.csv com BOM UTF-8 e separador ;)
   document.getElementById('btnExportCsv').addEventListener('click', () => {
+    setDataDrawerOpen(false);
     const lines = ['TIPO;ID;CAMPO1;CAMPO2;VALOR;EXTRA1;EXTRA2;EXTRA3'];
 
     state.cards.forEach(c => {
@@ -746,6 +795,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Importação do Excel (.csv)
   document.getElementById('inputImportCsv').addEventListener('change', (e) => {
+    setDataDrawerOpen(false);
     const file = e.target.files[0];
     if (!file) return;
 
