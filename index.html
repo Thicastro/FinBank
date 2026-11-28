@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FinBank • Controle Financeiro Pessoal</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-content">
+      <div class="brand">
+        <div class="brand-logo">FB</div>
+        <div>
+          <h1>FinBank</h1>
+          <span>Controle de Cartões, Fixos e Renda</span>
+        </div>
+      </div>
+
+      <div class="month-nav">
+        <button type="button" id="btnPrevMonth" class="btn-icon" title="Mês anterior">&#9664;</button>
+        <span id="currentMonthLabel" class="month-label">Novembro 2026</span>
+        <button type="button" id="btnNextMonth" class="btn-icon" title="Próximo mês">&#9654;</button>
+      </div>
+
+      <div class="excel-actions">
+        <button type="button" id="btnExportCsv" class="btn btn-outline">Exportar Excel (.csv)</button>
+        <label for="inputImportCsv" class="btn btn-outline">Importar Excel (.csv)</label>
+        <input type="file" id="inputImportCsv" accept=".csv" hidden />
+        <button type="button" id="btnResetDemo" class="btn btn-ghost" title="Limpar ou restaurar dados">Zerar Dados</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-grid">
+    <!-- Painel de Resumo Estilo Banco -->
+    <section class="summary-section">
+      <div class="summary-card income">
+        <span class="summary-title">Renda Total no Mês</span>
+        <strong id="totalIncomeValue" class="summary-value">R$ 0,00</strong>
+        <small id="incomeDetailText">Salário fixo + variáveis</small>
+      </div>
+
+      <div class="summary-card expense">
+        <span class="summary-title">Total Comprometido</span>
+        <strong id="totalExpenseValue" class="summary-value">R$ 0,00</strong>
+        <small id="expenseDetailText">Faturas + Boletos fixos</small>
+      </div>
+
+      <div class="summary-card balance">
+        <span class="summary-title">Saldo Livre no Mês</span>
+        <strong id="freeBalanceValue" class="summary-value">R$ 0,00</strong>
+        <div class="progress-wrapper">
+          <div id="commitmentBar" class="progress-fill"></div>
+        </div>
+        <small id="commitmentText">0% da renda comprometida</small>
+      </div>
+    </section>
+
+    <!-- Ações Rápidas -->
+    <section class="quick-actions">
+      <button type="button" id="btnOpenCardModal" class="btn btn-primary">+ Novo Cartão</button>
+      <button type="button" id="btnOpenPurchaseModal" class="btn btn-secondary">+ Lançar Compra no Cartão</button>
+      <button type="button" id="btnOpenFixedModal" class="btn btn-secondary">+ Cobrança Fixa Mensal</button>
+      <button type="button" id="btnOpenIncomeModal" class="btn btn-success">+ Adicionar Ganho</button>
+    </section>
+
+    <!-- Seção de Cartões por Banco -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Meus Cartões e Faturas do Mês</h2>
+        <span id="cardsCountBadge" class="badge">0 cartões</span>
+      </div>
+      <div id="cardsGrid" class="cards-grid"></div>
+    </section>
+
+    <!-- Grid Inferior: Cobranças Fixas e Ganhos -->
+    <section class="split-grid">
+      <!-- Cobranças Fixas -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Cobranças Fixas Todo Mês</h2>
+          <span id="fixedTotalBadge" class="badge">R$ 0,00</span>
+        </div>
+        <p class="panel-subtitle">Assinaturas e contas mensais em Boleto/Pix ou recorrentes no Cartão.</p>
+        <ul id="fixedList" class="item-list"></ul>
+      </div>
+
+      <!-- Ganhos do Mês -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Ganhos e Salário do Mês</h2>
+          <span id="incomeCountBadge" class="badge">0 lançamentos</span>
+        </div>
+        <p class="panel-subtitle">Salários recorrentes e entradas variáveis (13º, extras, bônus).</p>
+        <ul id="incomeList" class="item-list"></ul>
+      </div>
+    </section>
+
+    <!-- Lançamentos Detalhados das Faturas -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Lançamentos nas Faturas deste Mês</h2>
+        <select id="filterCardSelect" class="select-compact">
+          <option value="ALL">Todos os cartões</option>
+        </select>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Descrição</th>
+              <th>Cartão / Banco</th>
+              <th>Parcela</th>
+              <th>Valor</th>
+              <th>Ação</th>
+            </tr>
+          </thead>
+          <tbody id="purchasesTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: Novo Cartão -->
+  <div id="modalCard" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Cadastrar Cartão</h3>
+        <button type="button" class="btn-close" data-close-modal="modalCard">&times;</button>
+      </div>
+      <form id="formCard" class="modal-form">
+        <label>
+          Banco Emissor
+          <select id="cardBank" required>
+            <option value="Nubank">Nubank</option>
+            <option value="Mercado Pago">Mercado Pago</option>
+            <option value="Itaú">Itaú</option>
+            <option value="Inter">Inter</option>
+            <option value="C6 Bank">C6 Bank</option>
+            <option value="Bradesco">Bradesco</option>
+            <option value="Santander">Santander</option>
+            <option value="Banco do Brasil">Banco do Brasil</option>
+            <option value="Caixa">Caixa</option>
+            <option value="BTG Pactual">BTG Pactual</option>
+            <option value="XP">XP</option>
+            <option value="Outro">Outro Banco</option>
+          </select>
+        </label>
+        <label>
+          Apelido do Cartão (ex.: Platinum, Principal)
+          <input type="text" id="cardAlias" placeholder="Ex.: Cartão Principal" required />
+        </label>
+        <label>
+          Limite Total (R$)
+          <input type="number" id="cardLimit" step="0.01" min="1" placeholder="3000.00" required />
+        </label>
+        <div class="form-row">
+          <label>
+            Dia de Fechamento
+            <input type="number" id="cardCloseDay" min="1" max="31" value="5" required />
+          </label>
+          <label>
+            Dia de Vencimento
+            <input type="number" id="cardDueDay" min="1" max="31" value="12" required />
+          </label>
+        </div>
+        <button type="submit" class="btn btn-primary full-width">Salvar Cartão</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Nova Compra no Cartão -->
+  <div id="modalPurchase" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Lançar Compra na Fatura</h3>
+        <button type="button" class="btn-close" data-close-modal="modalPurchase">&times;</button>
+      </div>
+      <form id="formPurchase" class="modal-form">
+        <label>
+          Cartão
+          <select id="purchaseCardId" required></select>
+        </label>
+        <label>
+          Descrição da Compra
+          <input type="text" id="purchaseDesc" placeholder="Ex.: Supermercado, Combustível" required />
+        </label>
+        <div class="form-row">
+          <label>
+            Valor Total da Compra (R$)
+            <input type="number" id="purchaseAmount" step="0.01" min="0.01" placeholder="150.00" required />
+          </label>
+          <label>
+            Parcelas
+            <select id="purchaseInstallments">
+              <option value="1">1x (À vista no crédito)</option>
+              <option value="2">2x</option>
+              <option value="3">3x</option>
+              <option value="4">4x</option>
+              <option value="5">5x</option>
+              <option value="6">6x</option>
+              <option value="7">7x</option>
+              <option value="8">8x</option>
+              <option value="9">9x</option>
+              <option value="10">10x</option>
+              <option value="11">11x</option>
+              <option value="12">12x</option>
+            </select>
+          </label>
+        </div>
+        <small class="helper-text">O lançamento inicia no mês selecionado atualmente no topo e distribui parcelas nos meses seguintes.</small>
+        <button type="submit" class="btn btn-primary full-width">Adicionar na Fatura</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Cobrança Fixa Mensal -->
+  <div id="modalFixed" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Cadastrar Cobrança Fixa Mensal</h3>
+        <button type="button" class="btn-close" data-close-modal="modalFixed">&times;</button>
+      </div>
+      <form id="formFixed" class="modal-form">
+        <label>
+          Nome da Cobrança Fixa
+          <input type="text" id="fixedDesc" placeholder="Ex.: Internet, Academia, Streaming, Energia" required />
+        </label>
+        <div class="form-row">
+          <label>
+            Valor Mensal (R$)
+            <input type="number" id="fixedAmount" step="0.01" min="0.01" placeholder="99.90" required />
+          </label>
+          <label>
+            Dia do Vencimento
+            <input type="number" id="fixedDay" min="1" max="31" value="10" required />
+          </label>
+        </div>
+        <label>
+          Forma de Cobrança
+          <select id="fixedMethod">
+            <option value="BOLETO">Boleto / Pix / Débito em Conta</option>
+            <option value="CARD">Recorrente no Cartão de Crédito</option>
+          </select>
+        </label>
+        <label id="fixedCardWrapper" class="hidden">
+          Qual Cartão?
+          <select id="fixedCardId"></select>
+        </label>
+        <button type="submit" class="btn btn-primary full-width">Salvar Cobrança Fixa</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Adicionar Ganho / Salário -->
+  <div id="modalIncome" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Adicionar Ganho / Renda</h3>
+        <button type="button" class="btn-close" data-close-modal="modalIncome">&times;</button>
+      </div>
+      <form id="formIncome" class="modal-form">
+        <label>
+          Tipo de Ganho
+          <select id="incomeType">
+            <option value="Salário Fixo">Salário Fixo</option>
+            <option value="13º Salário">13º Salário</option>
+            <option value="Variável / Extra">Variável / Hora Extra / Bônus</option>
+          </select>
+        </label>
+        <label>
+          Descrição
+          <input type="text" id="incomeDesc" placeholder="Ex.: Salário Mensal, Freela, 1ª Parcela 13º" required />
+        </label>
+        <label>
+          Valor Líquido (R$)
+          <input type="number" id="incomeAmount" step="0.01" min="0.01" placeholder="2800.00" required />
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="incomeRecurring" checked />
+          <span>Repetir todo mês (Ganho Recorrente)</span>
+        </label>
+        <button type="submit" class="btn btn-success full-width">Salvar Ganho</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
