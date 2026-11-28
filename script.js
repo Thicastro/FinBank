@@ -2,27 +2,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const STORAGE_KEY = 'finbank_data_v2';
   const CLOUD_API_URL = 'https://script.google.com/macros/s/AKfycbwZZfqxxmT03_Db8PyKZrt70qu7pkmnwOerVLI9YGuMG3SsMXBLkZfc0y_zu6R2Ofr_/exec';
 
-  // Estado inicial com exemplo prático (incluindo Mercado Pago, Fixos e Salário Recorrente)
-  const defaultState = {
-    cards: [
-      { id: 'c1', bank: 'Nubank', alias: 'Roxo Principal', limit: 3500, closeDay: 4, dueDay: 11 },
-      { id: 'c2', bank: 'Mercado Pago', alias: 'Visa Mercado Pago', limit: 2200, closeDay: 10, dueDay: 17 }
-    ],
-    purchases: [
-      { id: 'p1', cardId: 'c1', desc: 'Supermercado Mensal', amount: 480.00, installments: 1, startMonth: getCurrentMonthKey() },
-      { id: 'p2', cardId: 'c2', desc: 'Compra Parcelada Eletrônico', amount: 600.00, installments: 3, startMonth: getCurrentMonthKey() }
-    ],  
-    fixedBills: [
-      { id: 'f1', desc: 'Internet Fibra', amount: 119.90, day: 10, method: 'BOLETO', cardId: '' },
-      { id: 'f2', desc: 'Streaming / Assinatura', amount: 39.90, day: 15, method: 'CARD', cardId: 'c1' }
-    ],
-    incomes: [
-      { id: 'i1', type: 'Salário Fixo', desc: 'Salário Mensal', amount: 3200.00, recurring: true, month: getCurrentMonthKey() }
-    ],
-    paidInvoices: {}, // chave: "YYYY-MM_cardId": true
-    paidBoletos: {}   // chave: "YYYY-MM_fixedId": true
-  };
-
   let state = loadState();
   let selectedMonth = getCurrentMonthKey();
 
@@ -73,6 +52,17 @@ document.addEventListener('DOMContentLoaded', () => {
     return map[bank] || '';
   }
 
+  function getEmptyState() {
+    return {
+      cards: [],
+      purchases: [],
+      fixedBills: [],
+      incomes: [],
+      paidInvoices: {},
+      paidBoletos: {}
+    };
+  }
+
   function normalizeState(parsed) {
     return {
       cards: parsed.cards || [],
@@ -87,10 +77,10 @@ document.addEventListener('DOMContentLoaded', () => {
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return JSON.parse(JSON.stringify(defaultState));
+      if (!raw) return getEmptyState();
       return normalizeState(JSON.parse(raw));
     } catch {
-      return JSON.parse(JSON.stringify(defaultState));
+      return getEmptyState();
     }
   }
 
@@ -284,14 +274,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Zerar dados
   document.getElementById('btnResetDemo').addEventListener('click', () => {
     if (confirm('Deseja limpar todos os dados cadastrados para começar do zero?')) {
-      state = {
-        cards: [],
-        purchases: [],
-        fixedBills: [],
-        incomes: [],
-        paidInvoices: {},
-        paidBoletos: {}
-      };
+      state = getEmptyState();
       saveState();
       renderAll();
     }
@@ -305,7 +288,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const currentFilter = filterSelect.value;
 
     const optionsHtml = state.cards.map(c =>
-      `<option value="${c.id}">${c.bank} • ${c.alias}</option>`
+      `<option value="${c.id}">${c.bank} •${c.alias}</option>`
     ).join('');
 
     purchaseSelect.innerHTML = optionsHtml;
@@ -318,14 +301,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Cálculos do mês selecionado
   function getMonthData(monthKey) {
-    // Rendas ativas no mês
     const activeIncomes = state.incomes.filter(inc => {
       if (inc.recurring) return monthDiff(inc.month, monthKey) >= 0;
       return inc.month === monthKey;
     });
     const totalIncome = activeIncomes.reduce((acc, item) => acc + item.amount, 0);
 
-    // Lançamentos de cartão no mês (parcelas + fixos no cartão)
     const monthCardItems = [];
     state.purchases.forEach(p => {
       const diff = monthDiff(p.startMonth, monthKey);
@@ -354,11 +335,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
-    // Fixos em Boleto/Pix
     const boletoBills = state.fixedBills.filter(f => f.method === 'BOLETO');
     const totalBoletos = boletoBills.reduce((acc, b) => acc + b.amount, 0);
-
-    // Total de faturas de todos os cartões
     const totalInvoices = monthCardItems.reduce((acc, item) => acc + item.amount, 0);
 
     return {
@@ -381,31 +359,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const freeBalance = data.totalIncome - data.totalCommitted;
     const pct = data.totalIncome > 0 ? Math.min(100, Math.round((data.totalCommitted / data.totalIncome) * 100)) : 0;
 
-    // Resumo
     document.getElementById('totalIncomeValue').textContent = formatBRL(data.totalIncome);
     document.getElementById('totalExpenseValue').textContent = formatBRL(data.totalCommitted);
     document.getElementById('expenseDetailText').textContent =
-      `Faturas: ${formatBRL(data.totalInvoices)} | Boletos Fixos: ${formatBRL(data.totalBoletos)}`;
+      `Faturas: ${formatBRL(data.totalInvoices)} \vert{} Boletos Fixos:${formatBRL(data.totalBoletos)}`;
 
     const freeEl = document.getElementById('freeBalanceValue');
     freeEl.textContent = formatBRL(freeBalance);
     freeEl.style.color = freeBalance >= 0 ? 'var(--success)' : 'var(--danger)';
 
     const barEl = document.getElementById('commitmentBar');
-    barEl.style.width = `${pct}%`;
-    barEl.style.backgroundColor = pct > 85 ? 'var(--danger)' : pct > 65 ? 'var(--warning)' : 'var(--success)';
-    document.getElementById('commitmentText').textContent = `${pct}% da renda comprometida neste mês`;
+    barEl.style.width = `${pct}\%`; barEl.style.backgroundColor = pct > 85 ? 'var(--danger)' : pct > 65 ? 'var(--warning)' : 'var(--success)'; document.getElementById('commitmentText').textContent = `${pct}% da renda comprometida neste mês`;
 
-    // Renderizar Cartões
     renderCards(data.monthCardItems);
-
-    // Renderizar Cobranças Fixas
     renderFixedBills();
-
-    // Renderizar Ganhos
     renderIncomes(data.activeIncomes);
-
-    // Renderizar Tabela de Lançamentos nas Faturas
     renderPurchasesTable(data.monthCardItems);
   }
 
@@ -431,288 +399,3 @@ document.addEventListener('DOMContentLoaded', () => {
         <article class="bank-card ${getBankThemeClass(card.bank)}">
           <div class="bank-card-top">
             <div>
-              <div class="bank-name">${card.bank}</div>
-              <div class="card-alias">${card.alias}</div>
-            </div>
-            <button type="button" class="btn-icon" data-delete-card="${card.id}" title="Excluir cartão">&#128465;</button>
-          </div>
-
-          <div class="card-invoice-box">
-            <span>Fatura de ${formatMonthLabel(selectedMonth)}</span>
-            <strong>${formatBRL(invoiceTotal)}</strong>
-            <span>Limite disponível: ${formatBRL(availableLimit)} de ${formatBRL(card.limit)}</span>
-          </div>
-
-          <div class="bank-card-footer">
-            <span>Fecha dia ${card.closeDay} • Vence dia ${card.dueDay}</span>
-            <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-toggle-invoice="${paidKey}">
-              ${isPaid ? 'Fatura Paga' : 'Fatura Aberta'}
-            </button>
-          </div>
-        </article>
-      `;
-    }).join('');
-
-    // Eventos dinâmicos dos cartões
-    grid.querySelectorAll('[data-toggle-invoice]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const key = btn.getAttribute('data-toggle-invoice');
-        state.paidInvoices[key] = !state.paidInvoices[key];
-        saveState();
-        renderAll();
-      });
-    });
-
-    grid.querySelectorAll('[data-delete-card]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-delete-card');
-        if (confirm('Excluir este cartão e seus lançamentos vinculados?')) {
-          state.cards = state.cards.filter(c => c.id !== id);
-          state.purchases = state.purchases.filter(p => p.cardId !== id);
-          state.fixedBills = state.fixedBills.filter(f => f.cardId !== id);
-          saveState();
-          renderAll();
-        }
-      });
-    });
-  }
-
-  function renderFixedBills() {
-    const list = document.getElementById('fixedList');
-    const totalFixed = state.fixedBills.reduce((acc, f) => acc + f.amount, 0);
-    document.getElementById('fixedTotalBadge').textContent = formatBRL(totalFixed);
-
-    if (state.fixedBills.length === 0) {
-      list.innerHTML = `<li class="empty-state">Nenhuma cobrança fixa cadastrada.</li>`;
-      return;
-    }
-
-    list.innerHTML = state.fixedBills.map(f => {
-      const card = state.cards.find(c => c.id === f.cardId);
-      const methodLabel = f.method === 'CARD'
-        ? `Cartão: ${card ? `${card.bank} (${card.alias})` : 'Removido'}`
-        : `Boleto / Pix • Dia ${f.day}`;
-
-      const boletoKey = `${selectedMonth}_${f.id}`;
-      const isPaid = !!state.paidBoletos[boletoKey];
-
-      return `
-        <li class="item-row">
-          <div class="item-info">
-            <strong>${f.desc}</strong>
-            <small>${methodLabel}</small>
-          </div>
-          <div class="item-right">
-            <strong>${formatBRL(f.amount)}</strong>
-            ${f.method === 'BOLETO' ? `
-              <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-toggle-boleto="${boletoKey}">
-                ${isPaid ? 'Pago' : 'Pagar'}
-              </button>
-            ` : `<span class="badge">Na Fatura</span>`}
-            <button type="button" class="btn-icon" data-delete-fixed="${f.id}" title="Remover">&#10005;</button>
-          </div>
-        </li>
-      `;
-    }).join('');
-
-    list.querySelectorAll('[data-toggle-boleto]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const key = btn.getAttribute('data-toggle-boleto');
-        state.paidBoletos[key] = !state.paidBoletos[key];
-        saveState();
-        renderAll();
-      });
-    });
-
-    list.querySelectorAll('[data-delete-fixed]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-delete-fixed');
-        state.fixedBills = state.fixedBills.filter(f => f.id !== id);
-        saveState();
-        renderAll();
-      });
-    });
-  }
-
-  function renderIncomes(activeIncomes) {
-    const list = document.getElementById('incomeList');
-    document.getElementById('incomeCountBadge').textContent = `${activeIncomes.length} entrada(s)`;
-
-    if (activeIncomes.length === 0) {
-      list.innerHTML = `<li class="empty-state">Nenhuma renda registrada para este mês.</li>`;
-      return;
-    }
-
-    list.innerHTML = activeIncomes.map(inc => `
-      <li class="item-row">
-        <div class="item-info">
-          <strong>${inc.desc}</strong>
-          <small>${inc.type} • ${inc.recurring ? 'Recorrente todo mês' : 'Apenas este mês'}</small>
-        </div>
-        <div class="item-right">
-          <strong style="color: var(--success)">${formatBRL(inc.amount)}</strong>
-          <button type="button" class="btn-icon" data-delete-income="${inc.id}" title="Remover ganho">&#10005;</button>
-        </div>
-      </li>
-    `).join('');
-
-    list.querySelectorAll('[data-delete-income]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-delete-income');
-        state.incomes = state.incomes.filter(i => i.id !== id);
-        saveState();
-        renderAll();
-      });
-    });
-  }
-
-  function renderPurchasesTable(monthCardItems) {
-    const tbody = document.getElementById('purchasesTableBody');
-    const filter = document.getElementById('filterCardSelect').value;
-    const filtered = filter === 'ALL'
-      ? monthCardItems
-      : monthCardItems.filter(item => item.cardId === filter);
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="empty-state">Nenhum lançamento na fatura deste mês.</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = filtered.map(item => {
-      const card = state.cards.find(c => c.id === item.cardId);
-      const cardName = card ? `${card.bank} • ${card.alias}` : 'Cartão';
-
-      return `
-        <tr>
-          <td>${item.desc}</td>
-          <td>${cardName}</td>
-          <td>${item.installmentLabel}</td>
-          <td><strong>${formatBRL(item.amount)}</strong></td>
-          <td>
-            ${item.sourceType === 'PURCHASE'
-              ? `<button type="button" class="btn btn-ghost btn-sm" data-delete-purchase="${item.id}">Excluir</button>`
-              : `<span class="helper-text">Gerenciado em Fixos</span>`
-            }
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    tbody.querySelectorAll('[data-delete-purchase]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-delete-purchase');
-        state.purchases = state.purchases.filter(p => p.id !== id);
-        saveState();
-        renderAll();
-      });
-    });
-  }
-
-  // Exportação para Excel (.csv com BOM UTF-8 e separador ;)
-  document.getElementById('btnExportCsv').addEventListener('click', () => {
-    const lines = ['TIPO;ID;CAMPO1;CAMPO2;VALOR;EXTRA1;EXTRA2;EXTRA3'];
-
-    state.cards.forEach(c => {
-      lines.push(`CARTAO;${c.id};${c.bank};${c.alias};${String(c.limit).replace('.', ',')};${c.closeDay};${c.dueDay};`);
-    });
-
-    state.purchases.forEach(p => {
-      lines.push(`COMPRA;${p.id};${p.cardId};${p.desc};${String(p.amount).replace('.', ',')};${p.installments};${p.startMonth};`);
-    });
-
-    state.fixedBills.forEach(f => {
-      lines.push(`FIXO;${f.id};${f.desc};${f.method};${String(f.amount).replace('.', ',')};${f.day};${f.cardId};`);
-    });
-
-    state.incomes.forEach(i => {
-      lines.push(`GANHO;${i.id};${i.type};${i.desc};${String(i.amount).replace('.', ',')};${i.recurring ? 'SIM' : 'NAO'};${i.month};`);
-    });
-
-    const csvContent = '\uFEFF' + lines.join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `controle_financeiro_${selectedMonth}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  });
-
-  // Importação do Excel (.csv)
-  document.getElementById('inputImportCsv').addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = event.target.result.replace(/^\uFEFF/, '');
-      const rows = text.split(/\r?\n/).filter(r => r.trim() !== '');
-
-      const imported = {
-        cards: [],
-        purchases: [],
-        fixedBills: [],
-        incomes: [],
-        paidInvoices: state.paidInvoices,
-        paidBoletos: state.paidBoletos
-      };
-
-      rows.slice(1).forEach(line => {
-        const cols = line.split(';');
-        const tipo = cols[0];
-        const val = parseFloat((cols[4] || '0').replace(',', '.'));
-
-        if (tipo === 'CARTAO') {
-          imported.cards.push({
-            id: cols[1],
-            bank: cols[2],
-            alias: cols[3],
-            limit: val,
-            closeDay: parseInt(cols[5], 10) || 5,
-            dueDay: parseInt(cols[6], 10) || 12
-          });
-        } else if (tipo === 'COMPRA') {
-          imported.purchases.push({
-            id: cols[1],
-            cardId: cols[2],
-            desc: cols[3],
-            amount: val,
-            installments: parseInt(cols[5], 10) || 1,
-            startMonth: cols[6] || selectedMonth
-          });
-        } else if (tipo === 'FIXO') {
-          imported.fixedBills.push({
-            id: cols[1],
-            desc: cols[2],
-            method: cols[3] || 'BOLETO',
-            amount: val,
-            day: parseInt(cols[5], 10) || 10,
-            cardId: cols[6] || ''
-          });
-        } else if (tipo === 'GANHO') {
-          imported.incomes.push({
-            id: cols[1],
-            type: cols[2],
-            desc: cols[3],
-            amount: val,
-            recurring: cols[5] === 'SIM',
-            month: cols[6] || selectedMonth
-          });
-        }
-      });
-
-      state = imported;
-      saveState();
-      renderAll();
-      alert('Planilha importada com sucesso!');
-      e.target.value = '';
-    };
-    reader.readAsText(file, 'UTF-8');
-  });
-
-  // Inicializa a interface e sincroniza com a nuvem
-  renderAll();
-  loadStateFromCloud();
-});
