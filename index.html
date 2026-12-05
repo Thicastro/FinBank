@@ -9,6 +9,21 @@
 </head>
 
 <body>
+  <!-- MODAL OBRIGATÓRIO: Escolha da Conta antes de usar o sistema -->
+  <div id="modalAccountSelect" class="modal-backdrop account-gate-backdrop" role="dialog" aria-modal="true"
+    aria-labelledby="accountModalTitle">
+    <div class="modal-box account-modal-box">
+      <div class="modal-header">
+        <div>
+          <h3 id="accountModalTitle">Selecione sua conta</h3>
+          <small class="helper-text">Escolha um perfil para carregar e vincular suas alterações no Firebase.</small>
+        </div>
+      </div>
+
+      <div id="accountChoicesList" class="account-choices-grid"></div>
+    </div>
+  </div>
+
   <header class="topbar">
     <div class="container topbar-content">
       <div class="topbar-left">
@@ -28,7 +43,7 @@
             <button type="button" id="btnExportCsv" class="btn btn-outline">Exportar Excel (.csv)</button>
             <label for="inputImportCsv" class="btn btn-outline">Importar Excel (.csv)</label>
             <input type="file" id="inputImportCsv" accept=".csv" hidden />
-            <button type="button" id="btnResetDemo" class="btn btn-ghost" title="Limpar ou restaurar dados">Zerar
+            <button type="button" id="btnResetDemo" class="btn btn-ghost" title="Limpar dados da conta atual">Zerar
               Dados</button>
           </div>
         </div>
@@ -42,6 +57,10 @@
             <span>Gestão de Cartões, Contas e Renda</span>
           </div>
         </div>
+        <div id="activeAccountMeta" class="account-status-bar hidden">
+          <span id="activeAccountBadge" class="account-pill">Conta: —</span>
+          <button type="button" id="btnSwitchAccount" class="btn btn-outline btn-sm">Trocar Conta</button>
+        </div>
       </div>
 
       <div class="month-nav topbar-right">
@@ -52,7 +71,7 @@
     </div>
   </header>
 
-  <main class="container main-grid">
+  <main id="appMainContent" class="container main-grid">
     <!-- Painel de Resumo Estilo Banco -->
     <section class="summary-section">
       <div class="summary-card income">
@@ -106,7 +125,6 @@
 
     <!-- Grid Inferior: Despesas Recorrentes e Parceladas Fora do Cartão + Receitas -->
     <section class="split-grid">
-      <!-- Despesas Recorrentes e Parceladas Fora do Cartão -->
       <div class="panel">
         <div class="panel-header">
           <div class="panel-header-left">
@@ -137,7 +155,6 @@
         </div>
       </div>
 
-      <!-- Receitas do Mês -->
       <div class="panel">
         <div class="panel-header">
           <div class="panel-header-left">
@@ -297,7 +314,7 @@
     </div>
   </div>
 
-  <!-- MODAL: Despesa Fora do Cartão (Recorrente Fixa, Recorrente Variável ou Parcelada) -->
+  <!-- MODAL: Despesa Fora do Cartão -->
   <div id="modalFixed" class="modal-backdrop hidden">
     <div class="modal-box">
       <div class="modal-header">
@@ -408,12 +425,12 @@
   <div id="modalResetConfirm" class="modal-backdrop hidden">
     <div class="modal-box">
       <div class="modal-header">
-        <h3>Zerar todos os dados?</h3>
+        <h3>Zerar dados da conta atual?</h3>
         <button type="button" class="btn-close" data-close-modal="modalResetConfirm">&times;</button>
       </div>
       <div class="modal-form">
         <p class="panel-subtitle" style="margin-bottom: 4px; color: var(--text);">
-          Tem certeza de que deseja apagar todos os cartões, lançamentos, despesas e receitas?
+          Tem certeza de que deseja apagar os cartões, lançamentos, despesas e receitas desta conta?
         </p>
         <p class="helper-text" style="color: #f87171;">
           <strong>Atenção:</strong> Essa ação não pode ser revertida.
@@ -426,6 +443,9 @@
     </div>
   </div>
 
+  <!-- Firebase SDK (compatível com scripts padrão sem bundler) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="script.js"></script>
 </body>
 

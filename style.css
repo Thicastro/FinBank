@@ -35,6 +35,78 @@ body {
   padding: 0 16px;
 }
 
+/* Modal bloqueador inicial de escolha de conta */
+.account-gate-backdrop {
+  z-index: 90;
+  background: rgba(2, 6, 23, 0.92);
+  backdrop-filter: blur(4px);
+}
+
+.account-modal-box {
+  max-width: 460px;
+}
+
+.account-choices-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.account-choice-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: 0.2s ease;
+  text-align: left;
+}
+
+.account-choice-btn:hover {
+  border-color: var(--primary);
+  background: var(--surface-alt);
+}
+
+.account-choice-btn strong {
+  display: block;
+  font-size: 0.98rem;
+}
+
+.account-choice-btn small {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.account-status-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #93c5fd;
+}
+
 /* Topbar */
 .topbar {
   background-color: var(--surface);

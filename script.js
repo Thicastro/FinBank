@@ -1,18 +1,62 @@
 document.addEventListener('DOMContentLoaded', () => {
-  const STORAGE_KEY = 'finbank_data_v2';
-  const CLOUD_API_URL = 'https://script.google.com/macros/s/AKfycbwZZfqxxmT03_Db8PyKZrt70qu7pkmnwOerVLI9YGuMG3SsMXBLkZfc0y_zu6R2Ofr_/exec';
+  // Substitua pelos dados reais do seu projeto no Firebase Console
+  const FIREBASE_CONFIG = {
+    apiKey: 'AIzaSyDmOriRwY2mHLP00Z5Pktnse_mk4RFxBrE',  
+    authDomain: 'finbank-7cbde.firebaseapp.com',
+    projectId: 'finbank-7cbde',
+    storageBucket: 'finbank-7cbde.firebasestorage.app',
+    messagingSenderId: '773154340117',
+    appId: '1:773154340117:web:4e76afaf84515aa0b4bd1c'
+  };
 
+  // Contas disponíveis no modal inicial (você pode renomear os labels)
+  const AVAILABLE_ACCOUNTS = [
+    { id: 'conta_1', name: 'Conta 1 — Thiago', role: 'Perfil Principal' },
+    { id: 'conta_2', name: 'Conta 2 — Pessoa 2', role: 'Perfil Compartilhado' },
+    { id: 'conta_3', name: 'Conta 3 — Pessoa 3', role: 'Perfil Compartilhado' }
+  ];
+
+  const FIRESTORE_COLLECTION = 'contas_finbank';
+  const STORAGE_PREFIX = 'finbank_firebase_v1_';
+
+  let db = null;
+  let firebaseReady = false;
+  let activeAccount = null;
   let state = getEmptyState();
   let selectedMonth = getCurrentMonthKey();
   let activeInvoiceCardId = null;
 
-  // Estados de expansão das seções inferiores (iniciam diminuídas)
   const panelExpanded = {
     fixed: false,
     income: false
   };
 
-  // Utilitários de Data e Moeda
+  function initFirebase() {
+    try {
+      if (
+        typeof firebase === 'undefined' ||
+        !FIREBASE_CONFIG.apiKey ||
+        FIREBASE_CONFIG.apiKey.includes('SUA_API_KEY_AQUI')
+      ) {
+        firebaseReady = false;
+        return;
+      }
+
+      if (!firebase.apps.length) {
+        firebase.initializeApp(FIREBASE_CONFIG);
+      }
+      db = firebase.firestore();
+      firebaseReady = true;
+    } catch (err) {
+      console.error('Erro ao inicializar Firebase:', err);
+      firebaseReady = false;
+    }
+  }
+
+  function getAccountStorageKey(accountId) {
+    return `${STORAGE_PREFIX}${accountId}`;
+  }
+
   function getCurrentMonthKey() {
     const now = new Date();
     const y = now.getFullYear();
@@ -37,6 +81,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const [y, m] = monthKey.split('-').map(Number);
     const date = new Date(y, m - 1, 1);
     return date.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  }
+
+  function formatDateTimePtBr(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
   }
 
   function roundMoney(val) {
@@ -148,7 +204,9 @@ document.addEventListener('DOMContentLoaded', () => {
       fixedBills: [],
       incomes: [],
       paidInvoices: {},
-      paidBoletos: {}
+      paidBoletos: {},
+      lastModifiedAt: '',
+      lastModifiedBy: ''
     };
   }
 
@@ -201,67 +259,24 @@ document.addEventListener('DOMContentLoaded', () => {
         recurring: Boolean(i.recurring)
       })) : [],
       paidInvoices: safe.paidInvoices && typeof safe.paidInvoices === 'object' ? safe.paidInvoices : {},
-      paidBoletos: safe.paidBoletos && typeof safe.paidBoletos === 'object' ? safe.paidBoletos : {}
+      paidBoletos: safe.paidBoletos && typeof safe.paidBoletos === 'object' ? safe.paidBoletos : {},
+      lastModifiedAt: typeof safe.lastModifiedAt === 'string' ? safe.lastModifiedAt : '',
+      lastModifiedBy: typeof safe.lastModifiedBy === 'string' ? safe.lastModifiedBy : ''
     };
   }
 
-  function isFixedActiveInMonth(f, monthKey) {
-    const diff = monthDiff(f.startMonth, monthKey);
-    if (f.behavior === 'INSTALLMENT') {
-      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
-      return diff >= 0 && diff < totalInstallments;
-    }
-    if (!f.startMonth) return true;
-    return diff >= 0;
-  }
-
-  function getFixedInstallmentIndex(f, monthKey) {
-    const diff = monthDiff(f.startMonth, monthKey);
-    const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
-    return {
-      current: diff + 1,
-      total: totalInstallments
-    };
-  }
-
-  function getFixedBillAmountForMonth(f, monthKey) {
-    if (f.behavior === 'INSTALLMENT') {
-      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
-      return roundMoney(roundMoney(f.amount) / totalInstallments);
-    }
-    if (
-      f.behavior === 'VARIABLE' &&
-      f.monthlyAmounts &&
-      Object.prototype.hasOwnProperty.call(f.monthlyAmounts, monthKey)
-    ) {
-      return roundMoney(f.monthlyAmounts[monthKey]);
-    }
-    return roundMoney(f.amount);
-  }
-
-  function setFixedBillAmountForMonth(f, monthKey, newAmount) {
-    const clean = roundMoney(newAmount);
-    if (f.behavior === 'INSTALLMENT') {
-      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
-      f.amount = roundMoney(clean * totalInstallments);
-    } else if (f.behavior === 'VARIABLE') {
-      if (!f.monthlyAmounts || typeof f.monthlyAmounts !== 'object') {
-        f.monthlyAmounts = {};
-      }
-      f.monthlyAmounts[monthKey] = clean;
-    } else {
-      f.amount = clean;
-    }
-  }
-
-  function loadLocalState() {
+  function loadLocalAccountState(accountId) {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(getAccountStorageKey(accountId));
       if (!raw) return getEmptyState();
       return normalizeState(JSON.parse(raw));
     } catch {
       return getEmptyState();
     }
+  }
+
+  function saveLocalAccountState(accountId, dataObj) {
+    localStorage.setItem(getAccountStorageKey(accountId), JSON.stringify(dataObj));
   }
 
   function setSyncStatus(text, isError = false) {
@@ -284,60 +299,136 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  async function loadStateFromCloud() {
-    if (!CLOUD_API_URL || CLOUD_API_URL.includes('COLE_AQUI')) {
-      setSyncStatus('Modo local');
+  function updateActiveAccountHeader() {
+    const metaEl = document.getElementById('activeAccountMeta');
+    const badgeEl = document.getElementById('activeAccountBadge');
+    if (!metaEl || !badgeEl) return;
+
+    if (!activeAccount) {
+      metaEl.classList.add('hidden');
       return;
     }
 
-    setSyncStatus('Sincronizando com a nuvem...');
+    metaEl.classList.remove('hidden');
+    const modInfo = state.lastModifiedAt
+      ? ` • Atualizado ${formatDateTimePtBr(state.lastModifiedAt)}`
+      : '';
+    badgeEl.textContent = `Conta: ${activeAccount.name}${modInfo}`;
+  }
+
+  async function loadAccountFromFirestore(accountId) {
+    if (!firebaseReady || !db) {
+      setSyncStatus('Configure o firebaseConfig no script.js', true);
+      return;
+    }
+
+    setSyncStatus(`Carregando ${activeAccount?.name || accountId}...`);
     try {
-      const sep = CLOUD_API_URL.includes('?') ? '&' : '?';
-      const urlWithCacheBust = `${CLOUD_API_URL}${sep}_ts=${Date.now()}`;
-      const response = await fetch(urlWithCacheBust, {
-        method: 'GET',
-        redirect: 'follow',
-        cache: 'no-store'
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const text = await response.text();
-      const cloudData = JSON.parse(text);
-
-      if (cloudData && typeof cloudData === 'object') {
-        state = normalizeState(cloudData);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const doc = await db.collection(FIRESTORE_COLLECTION).doc(accountId).get();
+      if (doc.exists) {
+        state = normalizeState(doc.data());
+        saveLocalAccountState(accountId, state);
         renderAll();
-        setSyncStatus('Sincronizado');
+        setSyncStatus('Firebase sincronizado');
+      } else {
+        // Cria o documento inicial da conta caso ainda não exista no Firestore
+        const initialPayload = {
+          ...getEmptyState(),
+          accountId,
+          accountName: activeAccount?.name || accountId,
+          lastModifiedAt: new Date().toISOString(),
+          lastModifiedBy: activeAccount?.name || accountId
+        };
+        await db.collection(FIRESTORE_COLLECTION).doc(accountId).set(initialPayload);
+        state = normalizeState(initialPayload);
+        saveLocalAccountState(accountId, state);
+        renderAll();
+        setSyncStatus('Conta criada no Firebase');
       }
     } catch (err) {
-      console.error('Falha ao carregar dados da nuvem:', err);
-      setSyncStatus('Offline / cache local (verifique permissões do script)', true);
+      console.error('Erro ao ler conta no Firestore:', err);
+      setSyncStatus('Erro ao ler Firebase (usando cache local)', true);
     }
   }
 
-  function saveState() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  function persistState({ markModification = false } = {}) {
+    if (!activeAccount) return;
 
-    if (CLOUD_API_URL && !CLOUD_API_URL.includes('COLE_AQUI')) {
-      setSyncStatus('Salvando na nuvem...');
-      fetch(CLOUD_API_URL, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(state)
-      })
-        .then(() => {
-          setTimeout(() => setSyncStatus('Salvo na nuvem'), 600);
-        })
-        .catch(err => {
-          console.error('Erro ao salvar na nuvem:', err);
-          setSyncStatus('Erro ao enviar para a nuvem', true);
-        });
+    if (markModification) {
+      state.lastModifiedAt = new Date().toISOString();
+      state.lastModifiedBy = activeAccount.name;
     }
+
+    saveLocalAccountState(activeAccount.id, state);
+    updateActiveAccountHeader();
+
+    if (!firebaseReady || !db) {
+      setSyncStatus('Salvo localmente (Firebase não configurado)', true);
+      return;
+    }
+
+    setSyncStatus('Salvando no Firebase...');
+    db.collection(FIRESTORE_COLLECTION)
+      .doc(activeAccount.id)
+      .set({
+        ...state,
+        accountId: activeAccount.id,
+        accountName: activeAccount.name
+      })
+      .then(() => {
+        setSyncStatus(`Salvo em ${activeAccount.name}`);
+      })
+      .catch(err => {
+        console.error('Erro ao salvar no Firestore:', err);
+        setSyncStatus('Erro ao salvar no Firebase', true);
+      });
+  }
+
+  // Controle do modal obrigatório de seleção de conta
+  function openAccountGateModal() {
+    const modal = document.getElementById('modalAccountSelect');
+    const list = document.getElementById('accountChoicesList');
+    if (!modal || !list) return;
+
+    list.innerHTML = AVAILABLE_ACCOUNTS.map(acc => {
+      const localCached = loadLocalAccountState(acc.id);
+      const lastModText = localCached.lastModifiedAt
+        ? `Última edição: ${formatDateTimePtBr(localCached.lastModifiedAt)}`
+        : 'Pronta para uso';
+      return `
+        <button type="button" class="account-choice-btn" data-select-account="${acc.id}">
+          <div>
+            <strong>${acc.name}</strong>
+            <small>${acc.role} • ${lastModText}</small>
+          </div>
+          <span class="badge">Entrar</span>
+        </button>
+      `;
+    }).join('');
+
+    list.querySelectorAll('[data-select-account]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const chosenId = btn.getAttribute('data-select-account');
+        const found = AVAILABLE_ACCOUNTS.find(a => a.id === chosenId);
+        if (!found) return;
+        await selectAccount(found);
+      });
+    });
+
+    modal.classList.remove('hidden');
+  }
+
+  function closeAccountGateModal() {
+    const modal = document.getElementById('modalAccountSelect');
+    if (modal) modal.classList.add('hidden');
+  }
+
+  async function selectAccount(account) {
+    activeAccount = account;
+    state = loadLocalAccountState(account.id);
+    closeAccountGateModal();
+    renderAll();
+    await loadAccountFromFirestore(account.id);
   }
 
   // Controle de Expandir / Diminuir das seções inferiores
@@ -395,8 +486,17 @@ document.addEventListener('DOMContentLoaded', () => {
     modalTotalEl.textContent = formatBRL(data.totalInvoices);
   }
 
+  function ensureAccountSelected() {
+    if (!activeAccount) {
+      openAccountGateModal();
+      return false;
+    }
+    return true;
+  }
+
   // Controle de Modais
   function openModal(id) {
+    if (id !== 'modalAccountSelect' && !ensureAccountSelected()) return;
     const el = document.getElementById(id);
     if (!el) return;
     el.classList.remove('hidden');
@@ -418,6 +518,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Modal de Fatura Expandida de um Cartão
   function openCardInvoiceModal(cardId) {
+    if (!ensureAccountSelected()) return;
     activeInvoiceCardId = cardId;
     renderCardInvoiceModal(true);
     openModal('modalCardInvoice');
@@ -472,7 +573,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => {
           const key = btn.getAttribute('data-modal-toggle-invoice');
           state.paidInvoices[key] = !state.paidInvoices[key];
-          saveState();
+          persistState({ markModification: true });
           renderAll();
         });
       });
@@ -503,20 +604,21 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => {
           const id = btn.getAttribute('data-modal-delete-purchase');
           state.purchases = state.purchases.filter(p => p.id !== id);
-          saveState();
+          persistState({ markModification: true });
           renderAll();
         });
       });
     }
   }
 
-  // Tela de Dados e Planilha (fixa à esquerda, abre ao clicar)
+  // Tela de Dados e Planilha
   const btnToggleDataMenu = document.getElementById('btnToggleDataMenu');
   const btnCloseDataMenu = document.getElementById('btnCloseDataMenu');
   const dataActionsDrawer = document.getElementById('dataActionsDrawer');
 
   function setDataDrawerOpen(open) {
     if (!btnToggleDataMenu || !dataActionsDrawer) return;
+    if (open && !ensureAccountSelected()) return;
     dataActionsDrawer.classList.toggle('hidden', !open);
     btnToggleDataMenu.setAttribute('aria-expanded', String(open));
   }
@@ -546,6 +648,15 @@ document.addEventListener('DOMContentLoaded', () => {
       if (e.key === 'Escape' && !dataActionsDrawer.classList.contains('hidden')) {
         setDataDrawerOpen(false);
       }
+    });
+  }
+
+  // Trocar de conta
+  const btnSwitchAccount = document.getElementById('btnSwitchAccount');
+  if (btnSwitchAccount) {
+    btnSwitchAccount.addEventListener('click', () => {
+      setDataDrawerOpen(false);
+      openAccountGateModal();
     });
   }
 
@@ -650,6 +761,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.getElementById('btnOpenPurchaseModal').addEventListener('click', () => {
+    if (!ensureAccountSelected()) return;
     if (state.cards.length === 0) {
       alert('Cadastre pelo menos um cartão antes de realizar um lançamento.');
       openModal('modalCard');
@@ -664,6 +776,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.getElementById('btnOpenFixedModal').addEventListener('click', () => {
+    if (!ensureAccountSelected()) return;
     if (fixedBehaviorSelect) {
       fixedBehaviorSelect.value = 'FIXED';
     }
@@ -675,7 +788,7 @@ document.addEventListener('DOMContentLoaded', () => {
     openModal('modalIncome');
   });
 
-  // Fechar modais no botão X ou clicando fora
+  // Fechar modais no botão X ou clicando fora (exceto modalAccountSelect)
   document.querySelectorAll('[data-close-modal]').forEach(btn => {
     btn.addEventListener('click', () => {
       closeModal(btn.getAttribute('data-close-modal'));
@@ -683,12 +796,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+    if (backdrop.id === 'modalAccountSelect') return;
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) closeModal(backdrop.id);
     });
   });
 
-  // Ajustar checkbox de recorrência automaticamente conforme categoria da receita
   document.getElementById('incomeType').addEventListener('change', (e) => {
     const recCheckbox = document.getElementById('incomeRecurring');
     recCheckbox.checked = e.target.value === 'Salário Fixo';
@@ -697,6 +810,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Submissão: Novo Cartão
   document.getElementById('formCard').addEventListener('submit', (e) => {
     e.preventDefault();
+    if (!ensureAccountSelected()) return;
     const limit = roundMoney(document.getElementById('cardLimit').value);
     if (limit <= 0) {
       alert('Informe um limite total maior que zero.');
@@ -711,7 +825,7 @@ document.addEventListener('DOMContentLoaded', () => {
       dueDay: parseInt(document.getElementById('cardDueDay').value, 10)
     };
     state.cards.push(newCard);
-    saveState();
+    persistState({ markModification: true });
     e.target.reset();
     resetCurrencyInputs(e.target);
     closeModal('modalCard');
@@ -721,6 +835,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Submissão: Compra à Vista/Parcelada ou Recorrente no Cartão
   document.getElementById('formPurchase').addEventListener('submit', (e) => {
     e.preventDefault();
+    if (!ensureAccountSelected()) return;
     const kind = purchaseKindSelect ? purchaseKindSelect.value : 'INSTALLMENT';
     const cardId = document.getElementById('purchaseCardId').value;
     const desc = document.getElementById('purchaseDesc').value.trim();
@@ -762,7 +877,7 @@ document.addEventListener('DOMContentLoaded', () => {
       state.purchases.push(newPurchase);
     }
 
-    saveState();
+    persistState({ markModification: true });
     e.target.reset();
     resetCurrencyInputs(e.target);
     if (purchaseKindSelect) purchaseKindSelect.value = 'INSTALLMENT';
@@ -771,9 +886,10 @@ document.addEventListener('DOMContentLoaded', () => {
     updateModalInvoicesTotal();
   });
 
-  // Submissão: Despesa Fora do Cartão (Recorrente Fixa, Recorrente Variável ou Parcelada)
+  // Submissão: Despesa Fora do Cartão
   document.getElementById('formFixed').addEventListener('submit', (e) => {
     e.preventDefault();
+    if (!ensureAccountSelected()) return;
     const behavior = normalizeBehavior(fixedBehaviorSelect ? fixedBehaviorSelect.value : 'FIXED');
     const channel = document.getElementById('fixedChannel').value || 'Boleto';
     const desc = document.getElementById('fixedDesc').value.trim();
@@ -825,7 +941,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
 
-    saveState();
+    persistState({ markModification: true });
     e.target.reset();
     resetCurrencyInputs(e.target);
     if (fixedBehaviorSelect) fixedBehaviorSelect.value = 'FIXED';
@@ -837,6 +953,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Submissão: Receita
   document.getElementById('formIncome').addEventListener('submit', (e) => {
     e.preventDefault();
+    if (!ensureAccountSelected()) return;
     const amount = roundMoney(document.getElementById('incomeAmount').value);
     if (amount <= 0) {
       alert('Informe um valor líquido maior que zero.');
@@ -851,7 +968,7 @@ document.addEventListener('DOMContentLoaded', () => {
       month: selectedMonth
     };
     state.incomes.push(newIncome);
-    saveState();
+    persistState({ markModification: true });
     e.target.reset();
     resetCurrencyInputs(e.target);
     document.getElementById('incomeRecurring').checked = true;
@@ -859,8 +976,9 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAll();
   });
 
-  // Zerar dados via pop-up (modal) de confirmação irreversível
+  // Zerar dados da conta ativa
   document.getElementById('btnResetDemo').addEventListener('click', () => {
+    if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
     openModal('modalResetConfirm');
   });
@@ -870,13 +988,13 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.getElementById('btnConfirmReset').addEventListener('click', () => {
+    if (!ensureAccountSelected()) return;
     state = getEmptyState();
-    saveState();
+    persistState({ markModification: true });
     renderAll();
     closeModal('modalResetConfirm');
   });
 
-  // Popular selects de cartões
   function populateCardSelects() {
     const purchaseSelect = document.getElementById('purchaseCardId');
     const optionsHtml = state.cards.map(c =>
@@ -886,7 +1004,55 @@ document.addEventListener('DOMContentLoaded', () => {
     if (purchaseSelect) purchaseSelect.innerHTML = optionsHtml;
   }
 
-  // Cálculos do mês selecionado
+  function isFixedActiveInMonth(f, monthKey) {
+    const diff = monthDiff(f.startMonth, monthKey);
+    if (f.behavior === 'INSTALLMENT') {
+      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
+      return diff >= 0 && diff < totalInstallments;
+    }
+    if (!f.startMonth) return true;
+    return diff >= 0;
+  }
+
+  function getFixedInstallmentIndex(f, monthKey) {
+    const diff = monthDiff(f.startMonth, monthKey);
+    const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
+    return {
+      current: diff + 1,
+      total: totalInstallments
+    };
+  }
+
+  function getFixedBillAmountForMonth(f, monthKey) {
+    if (f.behavior === 'INSTALLMENT') {
+      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
+      return roundMoney(roundMoney(f.amount) / totalInstallments);
+    }
+    if (
+      f.behavior === 'VARIABLE' &&
+      f.monthlyAmounts &&
+      Object.prototype.hasOwnProperty.call(f.monthlyAmounts, monthKey)
+    ) {
+      return roundMoney(f.monthlyAmounts[monthKey]);
+    }
+    return roundMoney(f.amount);
+  }
+
+  function setFixedBillAmountForMonth(f, monthKey, newAmount) {
+    const clean = roundMoney(newAmount);
+    if (f.behavior === 'INSTALLMENT') {
+      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
+      f.amount = roundMoney(clean * totalInstallments);
+    } else if (f.behavior === 'VARIABLE') {
+      if (!f.monthlyAmounts || typeof f.monthlyAmounts !== 'object') {
+        f.monthlyAmounts = {};
+      }
+      f.monthlyAmounts[monthKey] = clean;
+    } else {
+      f.amount = clean;
+    }
+  }
+
   function getMonthData(monthKey) {
     const activeIncomes = state.incomes.filter(inc => {
       if (inc.recurring) return monthDiff(inc.month, monthKey) >= 0;
@@ -946,9 +1112,9 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   }
 
-  // Renderização completa
   function renderAll() {
     document.getElementById('currentMonthLabel').textContent = formatMonthLabel(selectedMonth);
+    updateActiveAccountHeader();
     populateCardSelects();
 
     const data = getMonthData(selectedMonth);
@@ -1040,15 +1206,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     grid.querySelectorAll('[data-toggle-invoice]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (!ensureAccountSelected()) return;
         const key = btn.getAttribute('data-toggle-invoice');
         state.paidInvoices[key] = !state.paidInvoices[key];
-        saveState();
+        persistState({ markModification: true });
         renderAll();
       });
     });
 
     grid.querySelectorAll('[data-delete-card]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (!ensureAccountSelected()) return;
         const id = btn.getAttribute('data-delete-card');
         if (confirm('Excluir este cartão e seus lançamentos vinculados?')) {
           state.cards = state.cards.filter(c => c.id !== id);
@@ -1057,7 +1225,7 @@ document.addEventListener('DOMContentLoaded', () => {
           if (activeInvoiceCardId === id) {
             closeModal('modalCardInvoice');
           }
-          saveState();
+          persistState({ markModification: true });
           renderAll();
         }
       });
@@ -1147,15 +1315,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     list.querySelectorAll('[data-toggle-boleto]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (!ensureAccountSelected()) return;
         const key = btn.getAttribute('data-toggle-boleto');
         state.paidBoletos[key] = !state.paidBoletos[key];
-        saveState();
+        persistState({ markModification: true });
         renderAll();
       });
     });
 
     list.querySelectorAll('[data-edit-fixed]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (!ensureAccountSelected()) return;
         const id = btn.getAttribute('data-edit-fixed');
         const bill = state.fixedBills.find(f => f.id === id);
         if (!bill) return;
@@ -1179,16 +1349,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         bill.desc = newDesc.trim();
         setFixedBillAmountForMonth(bill, selectedMonth, newAmount);
-        saveState();
+        persistState({ markModification: true });
         renderAll();
       });
     });
 
     list.querySelectorAll('[data-delete-fixed]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (!ensureAccountSelected()) return;
         const id = btn.getAttribute('data-delete-fixed');
         state.fixedBills = state.fixedBills.filter(f => f.id !== id);
-        saveState();
+        persistState({ markModification: true });
         renderAll();
       });
     });
@@ -1227,6 +1398,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     list.querySelectorAll('[data-edit-income]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (!ensureAccountSelected()) return;
         const id = btn.getAttribute('data-edit-income');
         const inc = state.incomes.find(i => i.id === id);
         if (!inc) return;
@@ -1241,16 +1413,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         inc.desc = newDesc.trim();
         inc.amount = newAmount;
-        saveState();
+        persistState({ markModification: true });
         renderAll();
       });
     });
 
     list.querySelectorAll('[data-delete-income]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (!ensureAccountSelected()) return;
         const id = btn.getAttribute('data-delete-income');
         state.incomes = state.incomes.filter(i => i.id !== id);
-        saveState();
+        persistState({ markModification: true });
         renderAll();
       });
     });
@@ -1258,6 +1431,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Exportação para Excel (.csv com BOM UTF-8 e separador ;)
   document.getElementById('btnExportCsv').addEventListener('click', () => {
+    if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
     const lines = ['TIPO;ID;CAMPO1;CAMPO2;VALOR;EXTRA1;EXTRA2;EXTRA3'];
 
@@ -1288,7 +1462,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `controle_financeiro_${selectedMonth}.csv`;
+    a.download = `finbank_${activeAccount.id}_${selectedMonth}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1297,6 +1471,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Importação do Excel (.csv)
   document.getElementById('inputImportCsv').addEventListener('change', (e) => {
+    if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
     const file = e.target.files[0];
     if (!file) return;
@@ -1364,7 +1539,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
 
       state = imported;
-      saveState();
+      persistState({ markModification: true });
       renderAll();
       alert('Planilha importada com sucesso!');
       e.target.value = '';
@@ -1372,11 +1547,11 @@ document.addEventListener('DOMContentLoaded', () => {
     reader.readAsText(file, 'UTF-8');
   });
 
-  // Inicializa inputs de moeda estilo banco, botões de expandir/diminuir, cache local e nuvem
+  // Inicialização
   bindBankCurrencyInputs();
   bindCollapsibleButtons();
   syncFixedBehaviorFields();
-  state = loadLocalState();
+  initFirebase();
   renderAll();
-  loadStateFromCloud();
+  openAccountGateModal();
 });
