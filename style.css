@@ -209,36 +209,59 @@ body {
   min-height: 40px;
 }
 
-.btn-primary { background-color: var(--primary); }
-.btn-primary:hover { background-color: var(--primary-hover); }
+.btn-primary {
+  background-color: var(--primary);
+}
+
+.btn-primary:hover {
+  background-color: var(--primary-hover);
+}
 
 .btn-secondary {
   background-color: var(--surface-alt);
   border: 1px solid var(--border);
 }
-.btn-secondary:hover { background-color: #334155; }
 
-.btn-success { background-color: var(--success); color: #052e16; }
-.btn-success:hover { filter: brightness(1.1); }
+.btn-secondary:hover {
+  background-color: #334155;
+}
+
+.btn-success {
+  background-color: var(--success);
+  color: #052e16;
+}
+
+.btn-success:hover {
+  filter: brightness(1.1);
+}
 
 .btn-danger {
   background-color: var(--danger);
   color: #fff;
 }
-.btn-danger:hover { filter: brightness(1.1); }
+
+.btn-danger:hover {
+  filter: brightness(1.1);
+}
 
 .btn-outline {
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text);
 }
-.btn-outline:hover { background: var(--surface-alt); }
+
+.btn-outline:hover {
+  background: var(--surface-alt);
+}
 
 .btn-ghost {
   background: transparent;
   color: var(--text-muted);
 }
-.btn-ghost:hover { color: var(--danger); }
+
+.btn-ghost:hover {
+  color: var(--danger);
+}
 
 .btn-icon {
   background: transparent;
@@ -254,7 +277,11 @@ body {
   justify-content: center;
   border-radius: 8px;
 }
-.btn-icon:hover { color: var(--primary); background: rgba(255, 255, 255, 0.04); }
+
+.btn-icon:hover {
+  color: var(--primary);
+  background: rgba(255, 255, 255, 0.04);
+}
 
 .btn-sm {
   padding: 6px 10px;
@@ -263,7 +290,9 @@ body {
   min-height: 32px;
 }
 
-.full-width { width: 100%; }
+.full-width {
+  width: 100%;
+}
 
 /* Layout Principal */
 .main-grid {
@@ -300,8 +329,13 @@ body {
   font-weight: 800;
 }
 
-.summary-card.income .summary-value { color: var(--success); }
-.summary-card.expense .summary-value { color: #f87171; }
+.summary-card.income .summary-value {
+  color: var(--success);
+}
+
+.summary-card.expense .summary-value {
+  color: #f87171;
+}
 
 .progress-wrapper {
   width: 100%;
@@ -347,6 +381,39 @@ body {
   font-size: 1.06rem;
 }
 
+.panel-header-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panel-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cards-panel-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.cards-panel-total strong {
+  font-size: 1.15rem;
+  color: #f87171;
+}
+
 .panel-subtitle {
   font-size: 0.82rem;
   color: var(--text-muted);
@@ -362,10 +429,30 @@ body {
   font-weight: 600;
 }
 
+.badge-variable {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.badge-installment {
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #60a5fa;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
 /* Grid de Cartões Bancários */
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
   gap: 14px;
 }
 
@@ -383,17 +470,50 @@ body {
 }
 
 /* Temas dos Bancos */
-.bank-nubank { background: linear-gradient(135deg, #820ad1, #4c0677); }
-.bank-mercadopago { background: linear-gradient(135deg, #009ee3, #005b96); }
-.bank-itau { background: linear-gradient(135deg, #ec7000, #9a3412); }
-.bank-inter { background: linear-gradient(135deg, #ff7a00, #b45309); }
-.bank-c6 { background: linear-gradient(135deg, #242424, #09090b); border: 1px solid #3f3f46; }
-.bank-bradesco { background: linear-gradient(135deg, #cc092f, #7f1d1d); }
-.bank-santander { background: linear-gradient(135deg, #ec0000, #881337); }
-.bank-bb { background: linear-gradient(135deg, #0038a8, #1e3a8a); }
-.bank-caixa { background: linear-gradient(135deg, #005ca9, #0369a1); }
-.bank-btg { background: linear-gradient(135deg, #0a192f, #1e3a8a); }
-.bank-xp { background: linear-gradient(135deg, #18181b, #3f3f46); }
+.bank-nubank {
+  background: linear-gradient(135deg, #820ad1, #4c0677);
+}
+
+.bank-mercadopago {
+  background: linear-gradient(135deg, #009ee3, #005b96);
+}
+
+.bank-itau {
+  background: linear-gradient(135deg, #ec7000, #9a3412);
+}
+
+.bank-inter {
+  background: linear-gradient(135deg, #ff7a00, #b45309);
+}
+
+.bank-c6 {
+  background: linear-gradient(135deg, #242424, #09090b);
+  border: 1px solid #3f3f46;
+}
+
+.bank-bradesco {
+  background: linear-gradient(135deg, #cc092f, #7f1d1d);
+}
+
+.bank-santander {
+  background: linear-gradient(135deg, #ec0000, #881337);
+}
+
+.bank-bb {
+  background: linear-gradient(135deg, #0038a8, #1e3a8a);
+}
+
+.bank-caixa {
+  background: linear-gradient(135deg, #005ca9, #0369a1);
+}
+
+.bank-btg {
+  background: linear-gradient(135deg, #0a192f, #1e3a8a);
+}
+
+.bank-xp {
+  background: linear-gradient(135deg, #18181b, #3f3f46);
+}
 
 .bank-card-top {
   display: flex;
@@ -413,7 +533,7 @@ body {
 
 .card-invoice-box {
   background: rgba(0, 0, 0, 0.25);
-  padding: 12px;
+  padding: 14px;
   border-radius: 10px;
 }
 
@@ -424,7 +544,20 @@ body {
 }
 
 .card-invoice-box strong {
-  font-size: 1.4rem;
+  font-size: 1.45rem;
+  display: block;
+  margin: 2px 0;
+}
+
+.card-expand-btn {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.card-expand-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
 }
 
 .bank-card-footer {
@@ -444,10 +577,61 @@ body {
   cursor: pointer;
 }
 
-.status-open { background: #fef3c7; color: #92400e; }
-.status-paid { background: #d1fae5; color: #065f46; }
+.status-open {
+  background: #fef3c7;
+  color: #92400e;
+}
 
-/* Split Grid (Fixos e Ganhos) */
+.status-paid {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+/* Modal de Detalhes da Fatura do Cartão */
+.modal-box-wide {
+  max-width: 520px;
+}
+
+.invoice-modal-summary {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.invoice-modal-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.invoice-modal-summary-top strong {
+  font-size: 1.35rem;
+  color: #f87171;
+}
+
+.invoice-modal-summary-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.invoice-modal-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Split Grid */
 .split-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -474,13 +658,18 @@ body {
 }
 
 .item-info strong {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 0.92rem;
 }
 
 .item-info small {
+  display: block;
   color: var(--text-muted);
   font-size: 0.78rem;
+  margin-top: 2px;
 }
 
 .item-right {
@@ -488,40 +677,6 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-/* Tabela */
-.table-responsive {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.data-table {
-  width: 100%;
-  min-width: 520px;
-  border-collapse: collapse;
-  font-size: 0.88rem;
-}
-
-.data-table th,
-.data-table td {
-  padding: 12px 10px;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-}
-
-.data-table th {
-  color: var(--text-muted);
-  font-weight: 600;
-}
-
-.select-compact {
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  padding: 8px 10px;
-  border-radius: 8px;
-  min-height: 38px;
 }
 
 /* Modais */
@@ -551,11 +706,35 @@ body {
   padding: 22px;
 }
 
+.modal-box-wide {
+  max-width: 520px;
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.modal-top-total {
+  display: flex;
   align-items: center;
-  margin-bottom: 16px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.modal-top-total strong {
+  font-size: 1.08rem;
+  color: #f87171;
 }
 
 .btn-close {
@@ -567,7 +746,10 @@ body {
   line-height: 1;
   padding: 2px 6px;
 }
-.btn-close:hover { color: var(--text); }
+
+.btn-close:hover {
+  color: var(--text);
+}
 
 .modal-form {
   display: flex;
@@ -618,6 +800,61 @@ body {
   color: var(--text-muted);
   padding: 20px;
   font-size: 0.88rem;
+}
+
+.panel-toggle-btn {
+  white-space: nowrap;
+}
+
+.collapsed-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.collapsed-summary strong {
+  font-size: 1.05rem;
+  color: var(--text);
+}
+
+.fixed-summary-breakdown {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.fixed-breakdown-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.86rem;
+}
+
+.fixed-breakdown-line strong {
+  font-size: 0.96rem;
+}
+
+.fixed-breakdown-total {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.fixed-breakdown-total strong {
+  font-size: 1.08rem;
+}
+
+.collapsible-body {
+  margin-top: 8px;
 }
 
 /* Responsividade Mobile */
@@ -689,6 +926,14 @@ body {
 
   .quick-actions {
     grid-template-columns: 1fr;
+  }
+
+  .panel-header-actions {
+    width: 100%;
+  }
+
+  .panel-header-actions .btn {
+    flex: 1 1 auto;
   }
 
   .form-row {

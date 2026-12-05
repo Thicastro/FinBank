@@ -4,6 +4,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let state = getEmptyState();
   let selectedMonth = getCurrentMonthKey();
+  let activeInvoiceCardId = null;
+
+  // Estados de expansão das seções inferiores (iniciam diminuídas)
+  const panelExpanded = {
+    fixed: false,
+    income: false
+  };
 
   // Utilitários de Data e Moeda
   function getCurrentMonthKey() {
@@ -33,9 +40,79 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function roundMoney(val) {
-    const num = Number(String(val ?? 0).replace(',', '.'));
+    if (typeof val === 'number') {
+      return Number.isFinite(val) ? Math.round((val + Number.EPSILON) * 100) / 100 : 0;
+    }
+
+    let raw = String(val ?? '').trim();
+    if (!raw) return 0;
+
+    raw = raw.replace(/[^\d.,-]/g, '');
+    if (!raw || raw === '-') return 0;
+
+    if (raw.includes(',') && raw.includes('.')) {
+      raw = raw.replace(/\./g, '').replace(',', '.');
+    } else if (raw.includes(',')) {
+      raw = raw.replace(',', '.');
+    } else if (/^\d{1,3}(\.\d{3})+$/.test(raw)) {
+      raw = raw.replace(/\./g, '');
+    }
+
+    const num = Number(raw);
     if (!Number.isFinite(num)) return 0;
     return Math.round((num + Number.EPSILON) * 100) / 100;
+  }
+
+  function formatNumberInput(val) {
+    return roundMoney(val).toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function formatCentsDigits(digitsOnly) {
+    const clean = String(digitsOnly ?? '').replace(/\D/g, '');
+    if (!clean) return '0,00';
+    const centsNumber = parseInt(clean, 10) / 100;
+    return centsNumber.toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function bindBankCurrencyInputs() {
+    document.querySelectorAll('.currency-input').forEach(input => {
+      if (!input.value.trim()) {
+        input.value = '0,00';
+      } else {
+        input.value = formatNumberInput(input.value);
+      }
+
+      input.addEventListener('input', () => {
+        input.value = formatCentsDigits(input.value);
+      });
+
+      input.addEventListener('focus', () => {
+        if (!input.value.trim()) {
+          input.value = '0,00';
+        }
+        requestAnimationFrame(() => {
+          const len = input.value.length;
+          input.setSelectionRange(len, len);
+        });
+      });
+
+      input.addEventListener('blur', () => {
+        input.value = formatNumberInput(input.value);
+      });
+    });
+  }
+
+  function resetCurrencyInputs(form) {
+    if (!form) return;
+    form.querySelectorAll('.currency-input').forEach(input => {
+      input.value = '0,00';
+    });
   }
 
   function formatBRL(val) {
@@ -75,6 +152,12 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   }
 
+  function normalizeBehavior(rawBehavior) {
+    if (rawBehavior === 'VARIABLE') return 'VARIABLE';
+    if (rawBehavior === 'INSTALLMENT') return 'INSTALLMENT';
+    return 'FIXED';
+  }
+
   function normalizeState(parsed) {
     const safe = parsed && typeof parsed === 'object' ? parsed : {};
     return {
@@ -89,11 +172,29 @@ document.addEventListener('DOMContentLoaded', () => {
         amount: roundMoney(p.amount),
         installments: Math.max(1, parseInt(p.installments, 10) || 1)
       })) : [],
-      fixedBills: Array.isArray(safe.fixedBills) ? safe.fixedBills.map(f => ({
-        ...f,
-        amount: roundMoney(f.amount),
-        day: parseInt(f.day, 10) || 1
-      })) : [],
+      fixedBills: Array.isArray(safe.fixedBills) ? safe.fixedBills.map(f => {
+        const behavior = normalizeBehavior(f.behavior);
+        const monthlyAmounts = f.monthlyAmounts && typeof f.monthlyAmounts === 'object'
+          ? Object.fromEntries(
+            Object.entries(f.monthlyAmounts).map(([k, v]) => [k, roundMoney(v)])
+          )
+          : {};
+        const installments = behavior === 'INSTALLMENT'
+          ? Math.max(2, parseInt(f.installments, 10) || 2)
+          : 1;
+        return {
+          ...f,
+          amount: roundMoney(f.amount),
+          behavior,
+          channel: f.channel || (f.method === 'CARD' ? 'Cartão de Crédito' : 'Boleto'),
+          installments,
+          monthlyAmounts,
+          day: parseInt(f.day, 10) || 1,
+          method: f.method === 'CARD' ? 'CARD' : 'BOLETO',
+          cardId: f.method === 'CARD' ? (f.cardId || '') : '',
+          startMonth: f.startMonth || ''
+        };
+      }) : [],
       incomes: Array.isArray(safe.incomes) ? safe.incomes.map(i => ({
         ...i,
         amount: roundMoney(i.amount),
@@ -102,6 +203,55 @@ document.addEventListener('DOMContentLoaded', () => {
       paidInvoices: safe.paidInvoices && typeof safe.paidInvoices === 'object' ? safe.paidInvoices : {},
       paidBoletos: safe.paidBoletos && typeof safe.paidBoletos === 'object' ? safe.paidBoletos : {}
     };
+  }
+
+  function isFixedActiveInMonth(f, monthKey) {
+    const diff = monthDiff(f.startMonth, monthKey);
+    if (f.behavior === 'INSTALLMENT') {
+      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
+      return diff >= 0 && diff < totalInstallments;
+    }
+    if (!f.startMonth) return true;
+    return diff >= 0;
+  }
+
+  function getFixedInstallmentIndex(f, monthKey) {
+    const diff = monthDiff(f.startMonth, monthKey);
+    const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
+    return {
+      current: diff + 1,
+      total: totalInstallments
+    };
+  }
+
+  function getFixedBillAmountForMonth(f, monthKey) {
+    if (f.behavior === 'INSTALLMENT') {
+      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
+      return roundMoney(roundMoney(f.amount) / totalInstallments);
+    }
+    if (
+      f.behavior === 'VARIABLE' &&
+      f.monthlyAmounts &&
+      Object.prototype.hasOwnProperty.call(f.monthlyAmounts, monthKey)
+    ) {
+      return roundMoney(f.monthlyAmounts[monthKey]);
+    }
+    return roundMoney(f.amount);
+  }
+
+  function setFixedBillAmountForMonth(f, monthKey, newAmount) {
+    const clean = roundMoney(newAmount);
+    if (f.behavior === 'INSTALLMENT') {
+      const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
+      f.amount = roundMoney(clean * totalInstallments);
+    } else if (f.behavior === 'VARIABLE') {
+      if (!f.monthlyAmounts || typeof f.monthlyAmounts !== 'object') {
+        f.monthlyAmounts = {};
+      }
+      f.monthlyAmounts[monthKey] = clean;
+    } else {
+      f.amount = clean;
+    }
   }
 
   function loadLocalState() {
@@ -190,15 +340,174 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  // Controle de Expandir / Diminuir das seções inferiores
+  function applyCollapsibleState(key) {
+    const isExpanded = Boolean(panelExpanded[key]);
+    const map = {
+      fixed: {
+        btn: 'btnToggleFixed',
+        body: 'fixedCollapsibleBody',
+        summary: 'fixedCollapsedSummary'
+      },
+      income: {
+        btn: 'btnToggleIncome',
+        body: 'incomeCollapsibleBody',
+        summary: 'incomeCollapsedSummary'
+      }
+    };
+
+    const cfg = map[key];
+    if (!cfg) return;
+
+    const btnEl = document.getElementById(cfg.btn);
+    const bodyEl = document.getElementById(cfg.body);
+    const summaryEl = document.getElementById(cfg.summary);
+
+    if (bodyEl) bodyEl.classList.toggle('hidden', !isExpanded);
+    if (summaryEl) summaryEl.classList.toggle('hidden', isExpanded);
+    if (btnEl) {
+      btnEl.textContent = isExpanded ? 'Diminuir' : 'Expandir';
+      btnEl.setAttribute('aria-expanded', String(isExpanded));
+    }
+  }
+
+  function bindCollapsibleButtons() {
+    const buttons = [
+      { id: 'btnToggleFixed', key: 'fixed' },
+      { id: 'btnToggleIncome', key: 'income' }
+    ];
+
+    buttons.forEach(({ id, key }) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        panelExpanded[key] = !panelExpanded[key];
+        applyCollapsibleState(key);
+      });
+      applyCollapsibleState(key);
+    });
+  }
+
+  function updateModalInvoicesTotal() {
+    const modalTotalEl = document.getElementById('modalInvoicesTotalValue');
+    if (!modalTotalEl) return;
+    const data = getMonthData(selectedMonth);
+    modalTotalEl.textContent = formatBRL(data.totalInvoices);
+  }
+
   // Controle de Modais
   function openModal(id) {
     const el = document.getElementById(id);
-    if (el) el.classList.remove('hidden');
+    if (!el) return;
+    el.classList.remove('hidden');
+    el.querySelectorAll('.currency-input').forEach(input => {
+      if (!input.value.trim()) input.value = '0,00';
+    });
+    if (id === 'modalPurchase') {
+      updateModalInvoicesTotal();
+    }
   }
 
   function closeModal(id) {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
+    if (id === 'modalCardInvoice') {
+      activeInvoiceCardId = null;
+    }
+  }
+
+  // Modal de Fatura Expandida de um Cartão
+  function openCardInvoiceModal(cardId) {
+    activeInvoiceCardId = cardId;
+    renderCardInvoiceModal(true);
+    openModal('modalCardInvoice');
+  }
+
+  function renderCardInvoiceModal(forceRender = false) {
+    const modalEl = document.getElementById('modalCardInvoice');
+    if (!modalEl) return;
+    if (!forceRender && modalEl.classList.contains('hidden')) return;
+    if (!activeInvoiceCardId) return;
+
+    const card = state.cards.find(c => c.id === activeInvoiceCardId);
+    if (!card) {
+      closeModal('modalCardInvoice');
+      return;
+    }
+
+    const data = getMonthData(selectedMonth);
+    const cardItems = data.monthCardItems.filter(item => item.cardId === card.id);
+    const invoiceTotal = roundMoney(
+      cardItems.reduce((sum, item) => sum + roundMoney(item.amount), 0)
+    );
+    const availableLimit = roundMoney(Math.max(0, roundMoney(card.limit) - invoiceTotal));
+    const paidKey = `${selectedMonth}_${card.id}`;
+    const isPaid = Boolean(state.paidInvoices[paidKey]);
+
+    const titleEl = document.getElementById('invoiceModalTitle');
+    const subtitleEl = document.getElementById('invoiceModalSubtitle');
+    const summaryEl = document.getElementById('invoiceModalSummary');
+    const itemsEl = document.getElementById('invoiceModalItems');
+
+    if (titleEl) titleEl.textContent = `${card.bank} • ${card.alias}`;
+    if (subtitleEl) {
+      subtitleEl.textContent = `Fatura de ${formatMonthLabel(selectedMonth)} • Fecha dia ${card.closeDay} • Vence dia ${card.dueDay}`;
+    }
+
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="invoice-modal-summary-top">
+          <span>Valor total da fatura:</span>
+          <strong>${formatBRL(invoiceTotal)}</strong>
+        </div>
+        <div class="invoice-modal-summary-meta">
+          <span>Limite disponível: ${formatBRL(availableLimit)} de ${formatBRL(card.limit)}</span>
+          <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-modal-toggle-invoice="${paidKey}">
+            ${isPaid ? 'Fatura Paga' : 'Fatura Aberta'}
+          </button>
+        </div>
+      `;
+
+      summaryEl.querySelectorAll('[data-modal-toggle-invoice]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-modal-toggle-invoice');
+          state.paidInvoices[key] = !state.paidInvoices[key];
+          saveState();
+          renderAll();
+        });
+      });
+    }
+
+    if (itemsEl) {
+      if (cardItems.length === 0) {
+        itemsEl.innerHTML = `<div class="empty-state">Nenhum lançamento nesta fatura para ${formatMonthLabel(selectedMonth)}.</div>`;
+      } else {
+        itemsEl.innerHTML = cardItems.map(item => `
+          <div class="item-row">
+            <div class="item-info">
+              <strong>${item.desc}</strong>
+              <small>${item.installmentLabel}</small>
+            </div>
+            <div class="item-right">
+              <strong>${formatBRL(item.amount)}</strong>
+              ${item.sourceType === 'PURCHASE'
+                ? `<button type="button" class="btn btn-ghost btn-sm" data-modal-delete-purchase="${item.id}">Excluir</button>`
+                : `<span class="badge">Recorrente</span>`
+              }
+            </div>
+          </div>
+        `).join('');
+      }
+
+      itemsEl.querySelectorAll('[data-modal-delete-purchase]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-modal-delete-purchase');
+          state.purchases = state.purchases.filter(p => p.id !== id);
+          saveState();
+          renderAll();
+        });
+      });
+    }
   }
 
   // Tela de Dados e Planilha (fixa à esquerda, abre ao clicar)
@@ -240,6 +549,91 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Alternância entre Compra à Vista/Parcelada e Recorrente no Cartão
+  const purchaseKindSelect = document.getElementById('purchaseKind');
+  const purchaseInstallmentRow = document.getElementById('purchaseInstallmentRow');
+  const purchaseRecurringRow = document.getElementById('purchaseRecurringRow');
+  const purchaseAmountInput = document.getElementById('purchaseAmount');
+  const purchaseRecurringAmountInput = document.getElementById('purchaseRecurringAmount');
+  const purchaseRecurringDayInput = document.getElementById('purchaseRecurringDay');
+  const purchaseHelperText = document.getElementById('purchaseHelperText');
+
+  function syncPurchaseKindFields() {
+    if (!purchaseKindSelect) return;
+    const isRecurring = purchaseKindSelect.value === 'RECURRING_CARD';
+
+    purchaseInstallmentRow.classList.toggle('hidden', isRecurring);
+    purchaseRecurringRow.classList.toggle('hidden', !isRecurring);
+
+    purchaseAmountInput.required = !isRecurring;
+    purchaseRecurringAmountInput.required = isRecurring;
+    purchaseRecurringDayInput.required = isRecurring;
+
+    if (purchaseHelperText) {
+      purchaseHelperText.textContent = isRecurring
+        ? 'Assinaturas e cobranças recorrentes entram mensalmente na fatura a partir do mês selecionado.'
+        : 'Lançamentos à vista ou parcelados começam no mês selecionado no topo e seguem nos próximos meses.';
+    }
+  }
+
+  if (purchaseKindSelect) {
+    purchaseKindSelect.addEventListener('change', syncPurchaseKindFields);
+  }
+
+  // Alternância entre Recorrente Fixo, Recorrente Variável e Parcelado Fora do Cartão
+  const fixedBehaviorSelect = document.getElementById('fixedBehavior');
+  const fixedSingleAmountRow = document.getElementById('fixedSingleAmountRow');
+  const fixedInstallmentRow = document.getElementById('fixedInstallmentRow');
+  const fixedAmountLabel = document.getElementById('fixedAmountLabel');
+  const fixedAmountInput = document.getElementById('fixedAmount');
+  const fixedTotalInstallmentAmountInput = document.getElementById('fixedTotalInstallmentAmount');
+  const fixedHelperText = document.getElementById('fixedHelperText');
+
+  function syncFixedBehaviorFields() {
+    if (!fixedBehaviorSelect) return;
+    const mode = fixedBehaviorSelect.value;
+    const isInstallment = mode === 'INSTALLMENT';
+    const isVariable = mode === 'VARIABLE';
+
+    if (fixedSingleAmountRow) {
+      fixedSingleAmountRow.classList.toggle('hidden', isInstallment);
+    }
+    if (fixedInstallmentRow) {
+      fixedInstallmentRow.classList.toggle('hidden', !isInstallment);
+    }
+
+    if (fixedAmountInput) {
+      fixedAmountInput.required = !isInstallment;
+    }
+    if (fixedTotalInstallmentAmountInput) {
+      fixedTotalInstallmentAmountInput.required = isInstallment;
+    }
+
+    if (fixedAmountLabel) {
+      const textNode = fixedAmountLabel.firstChild;
+      if (textNode) {
+        textNode.textContent = isVariable ? 'Valor Inicial / Estimado (R$) ' : 'Valor Mensal (R$) ';
+      }
+    }
+
+    if (fixedHelperText) {
+      if (isInstallment) {
+        fixedHelperText.textContent =
+          'Parcelamento fora do cartão: divide o valor total pelo número de parcelas a partir do mês selecionado no topo.';
+      } else if (isVariable) {
+        fixedHelperText.textContent =
+          'Recorrente variável: repete todo mês e permite ajustar o valor do mês atual com facilidade.';
+      } else {
+        fixedHelperText.textContent =
+          'Recorrente valor fixo: mantém o mesmo valor mensal a partir do mês selecionado no topo.';
+      }
+    }
+  }
+
+  if (fixedBehaviorSelect) {
+    fixedBehaviorSelect.addEventListener('change', syncFixedBehaviorFields);
+  }
+
   // Eventos dos botões do topo e ações rápidas
   document.getElementById('btnPrevMonth').addEventListener('click', () => {
     selectedMonth = shiftMonth(selectedMonth, -1);
@@ -257,17 +651,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('btnOpenPurchaseModal').addEventListener('click', () => {
     if (state.cards.length === 0) {
-      alert('Cadastre pelo menos um cartão antes de lançar uma compra.');
+      alert('Cadastre pelo menos um cartão antes de realizar um lançamento.');
       openModal('modalCard');
       return;
     }
     populateCardSelects();
+    if (purchaseKindSelect) {
+      purchaseKindSelect.value = 'INSTALLMENT';
+    }
+    syncPurchaseKindFields();
     openModal('modalPurchase');
   });
 
   document.getElementById('btnOpenFixedModal').addEventListener('click', () => {
-    populateCardSelects();
-    toggleFixedCardField();
+    if (fixedBehaviorSelect) {
+      fixedBehaviorSelect.value = 'FIXED';
+    }
+    syncFixedBehaviorFields();
     openModal('modalFixed');
   });
 
@@ -288,19 +688,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Mostrar/ocultar seleção de cartão na cobrança fixa
-  const fixedMethodSelect = document.getElementById('fixedMethod');
-  function toggleFixedCardField() {
-    const wrapper = document.getElementById('fixedCardWrapper');
-    if (fixedMethodSelect.value === 'CARD') {
-      wrapper.classList.remove('hidden');
-    } else {
-      wrapper.classList.add('hidden');
-    }
-  }
-  fixedMethodSelect.addEventListener('change', toggleFixedCardField);
-
-  // Ajustar checkbox de recorrência automaticamente conforme tipo de ganho
+  // Ajustar checkbox de recorrência automaticamente conforme categoria da receita
   document.getElementById('incomeType').addEventListener('change', (e) => {
     const recCheckbox = document.getElementById('incomeRecurring');
     recCheckbox.checked = e.target.value === 'Salário Fixo';
@@ -309,84 +697,167 @@ document.addEventListener('DOMContentLoaded', () => {
   // Submissão: Novo Cartão
   document.getElementById('formCard').addEventListener('submit', (e) => {
     e.preventDefault();
+    const limit = roundMoney(document.getElementById('cardLimit').value);
+    if (limit <= 0) {
+      alert('Informe um limite total maior que zero.');
+      return;
+    }
     const newCard = {
       id: 'c_' + Date.now(),
       bank: document.getElementById('cardBank').value,
       alias: document.getElementById('cardAlias').value.trim(),
-      limit: roundMoney(document.getElementById('cardLimit').value),
+      limit,
       closeDay: parseInt(document.getElementById('cardCloseDay').value, 10),
       dueDay: parseInt(document.getElementById('cardDueDay').value, 10)
     };
     state.cards.push(newCard);
     saveState();
     e.target.reset();
+    resetCurrencyInputs(e.target);
     closeModal('modalCard');
     renderAll();
   });
 
-  // Submissão: Compra no Cartão
+  // Submissão: Compra à Vista/Parcelada ou Recorrente no Cartão
   document.getElementById('formPurchase').addEventListener('submit', (e) => {
     e.preventDefault();
-    const newPurchase = {
-      id: 'p_' + Date.now(),
-      cardId: document.getElementById('purchaseCardId').value,
-      desc: document.getElementById('purchaseDesc').value.trim(),
-      amount: roundMoney(document.getElementById('purchaseAmount').value),
-      installments: parseInt(document.getElementById('purchaseInstallments').value, 10),
-      startMonth: selectedMonth
-    };
-    state.purchases.push(newPurchase);
+    const kind = purchaseKindSelect ? purchaseKindSelect.value : 'INSTALLMENT';
+    const cardId = document.getElementById('purchaseCardId').value;
+    const desc = document.getElementById('purchaseDesc').value.trim();
+
+    if (kind === 'RECURRING_CARD') {
+      const recurringAmount = roundMoney(purchaseRecurringAmountInput.value);
+      const day = parseInt(purchaseRecurringDayInput.value, 10) || 10;
+      if (!desc || recurringAmount <= 0) {
+        alert('Informe uma descrição e um valor mensal maior que zero.');
+        return;
+      }
+      state.fixedBills.push({
+        id: 'f_' + Date.now(),
+        desc,
+        amount: recurringAmount,
+        behavior: 'FIXED',
+        channel: 'Cartão de Crédito',
+        installments: 1,
+        monthlyAmounts: {},
+        day,
+        method: 'CARD',
+        cardId,
+        startMonth: selectedMonth
+      });
+    } else {
+      const totalAmount = roundMoney(purchaseAmountInput.value);
+      if (!desc || totalAmount <= 0) {
+        alert('Informe uma descrição e um valor total maior que zero.');
+        return;
+      }
+      const newPurchase = {
+        id: 'p_' + Date.now(),
+        cardId,
+        desc,
+        amount: totalAmount,
+        installments: parseInt(document.getElementById('purchaseInstallments').value, 10),
+        startMonth: selectedMonth
+      };
+      state.purchases.push(newPurchase);
+    }
+
     saveState();
     e.target.reset();
-    closeModal('modalPurchase');
+    resetCurrencyInputs(e.target);
+    if (purchaseKindSelect) purchaseKindSelect.value = 'INSTALLMENT';
+    syncPurchaseKindFields();
     renderAll();
+    updateModalInvoicesTotal();
   });
 
-  // Submissão: Cobrança Fixa Mensal
+  // Submissão: Despesa Fora do Cartão (Recorrente Fixa, Recorrente Variável ou Parcelada)
   document.getElementById('formFixed').addEventListener('submit', (e) => {
     e.preventDefault();
-    const method = document.getElementById('fixedMethod').value;
-    const cardId = method === 'CARD' ? document.getElementById('fixedCardId').value : '';
-    if (method === 'CARD' && !cardId) {
-      alert('Selecione um cartão para a cobrança fixa recorrente no cartão.');
+    const behavior = normalizeBehavior(fixedBehaviorSelect ? fixedBehaviorSelect.value : 'FIXED');
+    const channel = document.getElementById('fixedChannel').value || 'Boleto';
+    const desc = document.getElementById('fixedDesc').value.trim();
+    const day = parseInt(document.getElementById('fixedDay').value, 10) || 10;
+
+    if (!desc) {
+      alert('Informe uma descrição para a cobrança.');
       return;
     }
-    const newFixed = {
-      id: 'f_' + Date.now(),
-      desc: document.getElementById('fixedDesc').value.trim(),
-      amount: roundMoney(document.getElementById('fixedAmount').value),
-      day: parseInt(document.getElementById('fixedDay').value, 10),
-      method,
-      cardId
-    };
-    state.fixedBills.push(newFixed);
+
+    if (behavior === 'INSTALLMENT') {
+      const totalInstallmentAmount = roundMoney(fixedTotalInstallmentAmountInput.value);
+      const installments = Math.max(2, parseInt(document.getElementById('fixedInstallments').value, 10) || 2);
+      if (totalInstallmentAmount <= 0) {
+        alert('Informe o valor total do parcelamento maior que zero.');
+        return;
+      }
+      state.fixedBills.push({
+        id: 'f_' + Date.now(),
+        desc,
+        amount: totalInstallmentAmount,
+        behavior: 'INSTALLMENT',
+        channel,
+        installments,
+        monthlyAmounts: {},
+        day,
+        method: 'BOLETO',
+        cardId: '',
+        startMonth: selectedMonth
+      });
+    } else {
+      const amount = roundMoney(fixedAmountInput.value);
+      if (amount <= 0) {
+        alert('Informe um valor maior que zero.');
+        return;
+      }
+      state.fixedBills.push({
+        id: 'f_' + Date.now(),
+        desc,
+        amount,
+        behavior,
+        channel,
+        installments: 1,
+        monthlyAmounts: behavior === 'VARIABLE' ? { [selectedMonth]: amount } : {},
+        day,
+        method: 'BOLETO',
+        cardId: '',
+        startMonth: selectedMonth
+      });
+    }
+
     saveState();
     e.target.reset();
+    resetCurrencyInputs(e.target);
+    if (fixedBehaviorSelect) fixedBehaviorSelect.value = 'FIXED';
+    syncFixedBehaviorFields();
     closeModal('modalFixed');
     renderAll();
   });
 
-  // Submissão: Ganho / Salário
+  // Submissão: Receita
   document.getElementById('formIncome').addEventListener('submit', (e) => {
     e.preventDefault();
+    const amount = roundMoney(document.getElementById('incomeAmount').value);
+    if (amount <= 0) {
+      alert('Informe um valor líquido maior que zero.');
+      return;
+    }
     const newIncome = {
       id: 'i_' + Date.now(),
       type: document.getElementById('incomeType').value,
       desc: document.getElementById('incomeDesc').value.trim(),
-      amount: roundMoney(document.getElementById('incomeAmount').value),
+      amount,
       recurring: document.getElementById('incomeRecurring').checked,
       month: selectedMonth
     };
     state.incomes.push(newIncome);
     saveState();
     e.target.reset();
+    resetCurrencyInputs(e.target);
     document.getElementById('incomeRecurring').checked = true;
     closeModal('modalIncome');
     renderAll();
   });
-
-  // Filtro de cartão na tabela
-  document.getElementById('filterCardSelect').addEventListener('change', renderAll);
 
   // Zerar dados via pop-up (modal) de confirmação irreversível
   document.getElementById('btnResetDemo').addEventListener('click', () => {
@@ -408,20 +879,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Popular selects de cartões
   function populateCardSelects() {
     const purchaseSelect = document.getElementById('purchaseCardId');
-    const fixedCardSelect = document.getElementById('fixedCardId');
-    const filterSelect = document.getElementById('filterCardSelect');
-    const currentFilter = filterSelect.value;
-
     const optionsHtml = state.cards.map(c =>
       `<option value="${c.id}">${c.bank} • ${c.alias}</option>`
     ).join('');
 
-    purchaseSelect.innerHTML = optionsHtml;
-    fixedCardSelect.innerHTML = optionsHtml;
-    filterSelect.innerHTML = `<option value="ALL">Todos os cartões</option>` + optionsHtml;
-    if ([...filterSelect.options].some(o => o.value === currentFilter)) {
-      filterSelect.value = currentFilter;
-    }
+    if (purchaseSelect) purchaseSelect.innerHTML = optionsHtml;
   }
 
   // Cálculos do mês selecionado
@@ -445,28 +907,29 @@ document.addEventListener('DOMContentLoaded', () => {
           sourceType: 'PURCHASE',
           cardId: p.cardId,
           desc: p.desc,
-          installmentLabel: installments > 1 ? `${diff + 1}/${installments}` : 'À vista',
+          installmentLabel: installments > 1 ? `Parcela ${diff + 1}/${installments}` : 'À vista',
           amount: parcelaVal
         });
       }
     });
 
     state.fixedBills.forEach(f => {
-      if (f.method === 'CARD') {
+      if (f.method === 'CARD' && isFixedActiveInMonth(f, monthKey)) {
+        const billVal = getFixedBillAmountForMonth(f, monthKey);
         monthCardItems.push({
           id: f.id,
           sourceType: 'FIXED_CARD',
           cardId: f.cardId,
           desc: f.desc,
-          installmentLabel: 'Fixo Mensal',
-          amount: roundMoney(f.amount)
+          installmentLabel: f.behavior === 'VARIABLE' ? 'Recorrente Variável' : 'Recorrente',
+          amount: billVal
         });
       }
     });
 
-    const boletoBills = state.fixedBills.filter(f => f.method === 'BOLETO');
-    const totalBoletos = roundMoney(
-      boletoBills.reduce((acc, b) => acc + roundMoney(b.amount), 0)
+    const outsideBills = state.fixedBills.filter(f => f.method !== 'CARD' && isFixedActiveInMonth(f, monthKey));
+    const totalOutsideBills = roundMoney(
+      outsideBills.reduce((acc, b) => acc + getFixedBillAmountForMonth(b, monthKey), 0)
     );
     const totalInvoices = roundMoney(
       monthCardItems.reduce((acc, item) => acc + roundMoney(item.amount), 0)
@@ -476,10 +939,10 @@ document.addEventListener('DOMContentLoaded', () => {
       activeIncomes,
       totalIncome,
       monthCardItems,
-      boletoBills,
-      totalBoletos,
+      outsideBills,
+      totalBoletos: totalOutsideBills,
       totalInvoices,
-      totalCommitted: roundMoney(totalInvoices + totalBoletos)
+      totalCommitted: roundMoney(totalInvoices + totalOutsideBills)
     };
   }
 
@@ -497,7 +960,12 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('totalIncomeValue').textContent = formatBRL(data.totalIncome);
     document.getElementById('totalExpenseValue').textContent = formatBRL(data.totalCommitted);
     document.getElementById('expenseDetailText').textContent =
-      `Faturas: ${formatBRL(data.totalInvoices)} | Boletos Fixos: ${formatBRL(data.totalBoletos)}`;
+      `Faturas: ${formatBRL(data.totalInvoices)} | Fora do cartão: ${formatBRL(data.totalBoletos)}`;
+
+    const cardsPanelTotalEl = document.getElementById('cardsPanelTotalValue');
+    if (cardsPanelTotalEl) {
+      cardsPanelTotalEl.textContent = formatBRL(data.totalInvoices);
+    }
 
     const freeEl = document.getElementById('freeBalanceValue');
     freeEl.textContent = formatBRL(freeBalance);
@@ -506,12 +974,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const barEl = document.getElementById('commitmentBar');
     barEl.style.width = `${pct}%`;
     barEl.style.backgroundColor = pct > 85 ? 'var(--danger)' : pct > 65 ? 'var(--warning)' : 'var(--success)';
-    document.getElementById('commitmentText').textContent = `${pct}% da renda comprometida neste mês`;
+    document.getElementById('commitmentText').textContent = `${pct}% da renda comprometida no mês`;
 
     renderCards(data.monthCardItems);
     renderFixedBills();
     renderIncomes(data.activeIncomes);
-    renderPurchasesTable(data.monthCardItems);
+    updateModalInvoicesTotal();
+    renderCardInvoiceModal(false);
   }
 
   function renderCards(monthCardItems) {
@@ -524,10 +993,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     grid.innerHTML = state.cards.map(card => {
+      const cardItems = monthCardItems.filter(item => item.cardId === card.id);
       const invoiceTotal = roundMoney(
-        monthCardItems
-          .filter(item => item.cardId === card.id)
-          .reduce((sum, item) => sum + roundMoney(item.amount), 0)
+        cardItems.reduce((sum, item) => sum + roundMoney(item.amount), 0)
       );
 
       const availableLimit = roundMoney(Math.max(0, roundMoney(card.limit) - invoiceTotal));
@@ -550,6 +1018,10 @@ document.addEventListener('DOMContentLoaded', () => {
             <span>Limite disponível: ${formatBRL(availableLimit)} de ${formatBRL(card.limit)}</span>
           </div>
 
+          <button type="button" class="btn btn-sm card-expand-btn" data-expand-card="${card.id}">
+            Expandir Fatura (${cardItems.length})
+          </button>
+
           <div class="bank-card-footer">
             <span>Fecha dia ${card.closeDay} • Vence dia ${card.dueDay}</span>
             <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-toggle-invoice="${paidKey}">
@@ -559,6 +1031,12 @@ document.addEventListener('DOMContentLoaded', () => {
         </article>
       `;
     }).join('');
+
+    grid.querySelectorAll('[data-expand-card]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        openCardInvoiceModal(btn.getAttribute('data-expand-card'));
+      });
+    });
 
     grid.querySelectorAll('[data-toggle-invoice]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -576,6 +1054,9 @@ document.addEventListener('DOMContentLoaded', () => {
           state.cards = state.cards.filter(c => c.id !== id);
           state.purchases = state.purchases.filter(p => p.cardId !== id);
           state.fixedBills = state.fixedBills.filter(f => f.cardId !== id);
+          if (activeInvoiceCardId === id) {
+            closeModal('modalCardInvoice');
+          }
           saveState();
           renderAll();
         }
@@ -585,21 +1066,58 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function renderFixedBills() {
     const list = document.getElementById('fixedList');
-    const totalFixed = roundMoney(
-      state.fixedBills.reduce((acc, f) => acc + roundMoney(f.amount), 0)
-    );
-    document.getElementById('fixedTotalBadge').textContent = formatBRL(totalFixed);
+    const activeBills = state.fixedBills
+      .filter(f => isFixedActiveInMonth(f, selectedMonth))
+      .sort((a, b) => {
+        const aIsCard = a.method === 'CARD' ? 1 : 0;
+        const bIsCard = b.method === 'CARD' ? 1 : 0;
+        if (aIsCard !== bIsCard) return aIsCard - bIsCard;
+        return (parseInt(a.day, 10) || 1) - (parseInt(b.day, 10) || 1);
+      });
 
-    if (state.fixedBills.length === 0) {
-      list.innerHTML = `<li class="empty-state">Nenhuma cobrança fixa cadastrada.</li>`;
+    const outsideTotal = roundMoney(
+      activeBills
+        .filter(f => f.method !== 'CARD')
+        .reduce((acc, f) => acc + getFixedBillAmountForMonth(f, selectedMonth), 0)
+    );
+    const insideCardTotal = roundMoney(
+      activeBills
+        .filter(f => f.method === 'CARD')
+        .reduce((acc, f) => acc + getFixedBillAmountForMonth(f, selectedMonth), 0)
+    );
+    const totalFixed = roundMoney(outsideTotal + insideCardTotal);
+
+    const outsideEl = document.getElementById('fixedOutsideTotal');
+    const insideCardEl = document.getElementById('fixedInsideCardTotal');
+    const collapsedTotalEl = document.getElementById('fixedCollapsedTotal');
+
+    if (outsideEl) outsideEl.textContent = formatBRL(outsideTotal);
+    if (insideCardEl) insideCardEl.textContent = formatBRL(insideCardTotal);
+    if (collapsedTotalEl) collapsedTotalEl.textContent = formatBRL(totalFixed);
+
+    if (activeBills.length === 0) {
+      list.innerHTML = `<li class="empty-state">Nenhuma cobrança registrada para este mês.</li>`;
       return;
     }
 
-    list.innerHTML = state.fixedBills.map(f => {
+    list.innerHTML = activeBills.map(f => {
       const card = state.cards.find(c => c.id === f.cardId);
+      const isVariable = f.behavior === 'VARIABLE';
+      const isInstallment = f.behavior === 'INSTALLMENT';
+      const displayAmount = getFixedBillAmountForMonth(f, selectedMonth);
+      const channelName = f.channel || (f.method === 'CARD' ? 'Cartão de Crédito' : 'Boleto');
+
+      let typeBadge = `<span class="badge">Recorrente Fixo</span>`;
+      if (isInstallment) {
+        const inst = getFixedInstallmentIndex(f, selectedMonth);
+        typeBadge = `<span class="badge-installment">Parcela ${inst.current}/${inst.total}</span>`;
+      } else if (isVariable) {
+        typeBadge = `<span class="badge-variable">Recorrente Variável</span>`;
+      }
+
       const methodLabel = f.method === 'CARD'
-        ? `Cartão: ${card ? `${card.bank} (${card.alias})` : 'Removido'}`
-        : `Boleto / Pix • Dia ${f.day}`;
+        ? `No Cartão: ${card ? `${card.bank} (${card.alias})` : 'Removido'} • Vence dia ${f.day}`
+        : `${channelName} • Vence dia ${f.day}`;
 
       const boletoKey = `${selectedMonth}_${f.id}`;
       const isPaid = Boolean(state.paidBoletos[boletoKey]);
@@ -607,18 +1125,21 @@ document.addEventListener('DOMContentLoaded', () => {
       return `
         <li class="item-row">
           <div class="item-info">
-            <strong>${f.desc}</strong>
+            <strong>
+              ${f.desc}
+              ${typeBadge}
+            </strong>
             <small>${methodLabel}</small>
           </div>
           <div class="item-right">
-            <strong>${formatBRL(f.amount)}</strong>
-            ${f.method === 'BOLETO' ? `
+            <strong>${formatBRL(displayAmount)}</strong>
+            ${f.method !== 'CARD' ? `
               <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-toggle-boleto="${boletoKey}">
-                ${isPaid ? 'Pago' : 'Pagar'}
+                ${isPaid ? 'Pago' : 'Em Aberto'}
               </button>
             ` : `<span class="badge">Na Fatura</span>`}
-            <button type="button" class="btn-icon" data-edit-fixed="${f.id}" title="Editar valor/descrição">&#9998;</button>
-            <button type="button" class="btn-icon" data-delete-fixed="${f.id}" title="Remover">&#10005;</button>
+            <button type="button" class="btn-icon" data-edit-fixed="${f.id}" title="Editar valor ou descrição">&#9998;</button>
+            <button type="button" class="btn-icon" data-delete-fixed="${f.id}" title="Excluir cobrança">&#10005;</button>
           </div>
         </li>
       `;
@@ -638,9 +1159,18 @@ document.addEventListener('DOMContentLoaded', () => {
         const id = btn.getAttribute('data-edit-fixed');
         const bill = state.fixedBills.find(f => f.id === id);
         if (!bill) return;
-        const newDesc = prompt('Descrição da cobrança fixa:', bill.desc);
+        const currentMonthVal = getFixedBillAmountForMonth(bill, selectedMonth);
+        const newDesc = prompt('Descrição da cobrança:', bill.desc);
         if (newDesc === null) return;
-        const newValRaw = prompt('Novo valor (ex.: 119.90):', String(bill.amount));
+
+        let promptLabel = 'Novo valor mensal (ex.: 119,90):';
+        if (bill.behavior === 'VARIABLE') {
+          promptLabel = `Valor de ${formatMonthLabel(selectedMonth)} (ex.: 148,50):`;
+        } else if (bill.behavior === 'INSTALLMENT') {
+          promptLabel = `Valor da parcela de ${formatMonthLabel(selectedMonth)} (ex.: 250,00):`;
+        }
+
+        const newValRaw = prompt(promptLabel, formatNumberInput(currentMonthVal));
         if (newValRaw === null) return;
         const newAmount = roundMoney(newValRaw);
         if (!newDesc.trim() || newAmount <= 0) {
@@ -648,7 +1178,7 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
         bill.desc = newDesc.trim();
-        bill.amount = newAmount;
+        setFixedBillAmountForMonth(bill, selectedMonth, newAmount);
         saveState();
         renderAll();
       });
@@ -668,8 +1198,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const list = document.getElementById('incomeList');
     document.getElementById('incomeCountBadge').textContent = `${activeIncomes.length} entrada(s)`;
 
+    const totalIncome = roundMoney(
+      activeIncomes.reduce((acc, item) => acc + roundMoney(item.amount), 0)
+    );
+    const collapsedTotalEl = document.getElementById('incomeCollapsedTotal');
+    if (collapsedTotalEl) {
+      collapsedTotalEl.textContent = formatBRL(totalIncome);
+    }
+
     if (activeIncomes.length === 0) {
-      list.innerHTML = `<li class="empty-state">Nenhuma renda registrada para este mês.</li>`;
+      list.innerHTML = `<li class="empty-state">Nenhuma receita registrada para este mês.</li>`;
       return;
     }
 
@@ -677,12 +1215,12 @@ document.addEventListener('DOMContentLoaded', () => {
       <li class="item-row">
         <div class="item-info">
           <strong>${inc.desc}</strong>
-          <small>${inc.type} • ${inc.recurring ? 'Recorrente todo mês' : 'Apenas este mês'}</small>
+          <small>${inc.type} • ${inc.recurring ? 'Recorrente mensal' : 'Entrada pontual'}</small>
         </div>
         <div class="item-right">
           <strong style="color: var(--success)">${formatBRL(inc.amount)}</strong>
-          <button type="button" class="btn-icon" data-edit-income="${inc.id}" title="Editar valor/descrição">&#9998;</button>
-          <button type="button" class="btn-icon" data-delete-income="${inc.id}" title="Remover ganho">&#10005;</button>
+          <button type="button" class="btn-icon" data-edit-income="${inc.id}" title="Editar valor ou descrição">&#9998;</button>
+          <button type="button" class="btn-icon" data-delete-income="${inc.id}" title="Excluir receita">&#10005;</button>
         </div>
       </li>
     `).join('');
@@ -692,9 +1230,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const id = btn.getAttribute('data-edit-income');
         const inc = state.incomes.find(i => i.id === id);
         if (!inc) return;
-        const newDesc = prompt('Descrição do ganho:', inc.desc);
+        const newDesc = prompt('Descrição da receita:', inc.desc);
         if (newDesc === null) return;
-        const newValRaw = prompt('Novo valor (ex.: 2663.32):', String(inc.amount));
+        const newValRaw = prompt('Novo valor (ex.: 2.663,32):', formatNumberInput(inc.amount));
         if (newValRaw === null) return;
         const newAmount = roundMoney(newValRaw);
         if (!newDesc.trim() || newAmount <= 0) {
@@ -718,48 +1256,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function renderPurchasesTable(monthCardItems) {
-    const tbody = document.getElementById('purchasesTableBody');
-    const filter = document.getElementById('filterCardSelect').value;
-    const filtered = filter === 'ALL'
-      ? monthCardItems
-      : monthCardItems.filter(item => item.cardId === filter);
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="empty-state">Nenhum lançamento na fatura deste mês.</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = filtered.map(item => {
-      const card = state.cards.find(c => c.id === item.cardId);
-      const cardName = card ? `${card.bank} • ${card.alias}` : 'Cartão';
-
-      return `
-        <tr>
-          <td>${item.desc}</td>
-          <td>${cardName}</td>
-          <td>${item.installmentLabel}</td>
-          <td><strong>${formatBRL(item.amount)}</strong></td>
-          <td>
-            ${item.sourceType === 'PURCHASE'
-              ? `<button type="button" class="btn btn-ghost btn-sm" data-delete-purchase="${item.id}">Excluir</button>`
-              : `<span class="helper-text">Gerenciado em Fixos</span>`
-            }
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    tbody.querySelectorAll('[data-delete-purchase]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-delete-purchase');
-        state.purchases = state.purchases.filter(p => p.id !== id);
-        saveState();
-        renderAll();
-      });
-    });
-  }
-
   // Exportação para Excel (.csv com BOM UTF-8 e separador ;)
   document.getElementById('btnExportCsv').addEventListener('click', () => {
     setDataDrawerOpen(false);
@@ -774,7 +1270,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     state.fixedBills.forEach(f => {
-      lines.push(`FIXO;${f.id};${f.desc};${f.method};${String(roundMoney(f.amount)).replace('.', ',')};${f.day};${f.cardId};`);
+      const behavior = normalizeBehavior(f.behavior);
+      const exportVal = behavior === 'INSTALLMENT'
+        ? roundMoney(f.amount)
+        : getFixedBillAmountForMonth(f, selectedMonth);
+      const channel = f.channel || (f.method === 'CARD' ? 'Cartão de Crédito' : 'Boleto');
+      const instCount = behavior === 'INSTALLMENT' ? Math.max(2, parseInt(f.installments, 10) || 2) : 1;
+      lines.push(`FIXO;${f.id};${f.desc};${f.method};${String(exportVal).replace('.', ',')};${f.day};${f.cardId};${f.startMonth || ''}|${behavior}|${channel}|${instCount}`);
     });
 
     state.incomes.forEach(i => {
@@ -831,13 +1333,23 @@ document.addEventListener('DOMContentLoaded', () => {
             startMonth: cols[6] || selectedMonth
           });
         } else if (tipo === 'FIXO') {
+          const extraParts = (cols[7] || '').split('|');
+          const startMonth = extraParts[0] || '';
+          const behavior = normalizeBehavior(extraParts[1]);
+          const channel = extraParts[2] || (cols[3] === 'CARD' ? 'Cartão de Crédito' : 'Boleto');
+          const installments = behavior === 'INSTALLMENT' ? Math.max(2, parseInt(extraParts[3], 10) || 2) : 1;
           imported.fixedBills.push({
             id: cols[1],
             desc: cols[2],
             method: cols[3] || 'BOLETO',
             amount: val,
+            behavior,
+            channel,
+            installments,
+            monthlyAmounts: behavior === 'VARIABLE' ? { [selectedMonth]: val } : {},
             day: parseInt(cols[5], 10) || 10,
-            cardId: cols[6] || ''
+            cardId: cols[6] || '',
+            startMonth
           });
         } else if (tipo === 'GANHO') {
           imported.incomes.push({
@@ -860,7 +1372,10 @@ document.addEventListener('DOMContentLoaded', () => {
     reader.readAsText(file, 'UTF-8');
   });
 
-  // Inicializa com cache local e já busca os dados frescos do Google Sheets
+  // Inicializa inputs de moeda estilo banco, botões de expandir/diminuir, cache local e nuvem
+  bindBankCurrencyInputs();
+  bindCollapsibleButtons();
+  syncFixedBehaviorFields();
   state = loadLocalState();
   renderAll();
   loadStateFromCloud();
