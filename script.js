@@ -1,7 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
   // Substitua pelos dados reais do seu projeto no Firebase Console
   const FIREBASE_CONFIG = {
-    apiKey: 'AIzaSyDmOriRwY2mHLP00Z5Pktnse_mk4RFxBrE',  
+    apiKey: 'AIzaSyDmOriRwY2mHLP00Z5Pktnse_mk4RFxBrE',
     authDomain: 'finbank-7cbde.firebaseapp.com',
     projectId: 'finbank-7cbde',
     storageBucket: 'finbank-7cbde.firebasestorage.app',
@@ -9,27 +9,66 @@ document.addEventListener('DOMContentLoaded', () => {
     appId: '1:773154340117:web:4e76afaf84515aa0b4bd1c'
   };
 
-  // Contas disponíveis no modal inicial (você pode renomear os labels)
-  const AVAILABLE_ACCOUNTS = [
-    { id: 'conta_1', name: 'Conta 1 — Thiago', role: 'Perfil Principal' },
-    { id: 'conta_2', name: 'Conta 2 — Pessoa 2', role: 'Perfil Compartilhado' },
-    { id: 'conta_3', name: 'Conta 3 — Pessoa 3', role: 'Perfil Compartilhado' }
-  ];
+  // Nome customizável do menu superior
+  const MENU_DISPLAY_NAME = 'Menu';
 
+  const ACCOUNTS_REGISTRY_KEY = 'finbank_accounts_registry_v1';
   const FIRESTORE_COLLECTION = 'contas_finbank';
   const STORAGE_PREFIX = 'finbank_firebase_v1_';
 
   let db = null;
   let firebaseReady = false;
+  let accountsList = loadCachedAccountsRegistry();
   let activeAccount = null;
   let state = getEmptyState();
   let selectedMonth = getCurrentMonthKey();
   let activeInvoiceCardId = null;
+  let pendingDeleteAction = null;
 
   const panelExpanded = {
     fixed: false,
     income: false
   };
+
+  const modalCloseTimers = new Map();
+
+  function slugifyAccountId(name) {
+    const base = String(name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    const suffix = Date.now().toString(36).slice(-4);
+    return `${base || 'conta'}_${suffix}`;
+  }
+
+  function loadCachedAccountsRegistry() {
+    try {
+      const raw = localStorage.getItem(ACCOUNTS_REGISTRY_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map(acc => ({
+        id: String(acc.id || '').trim(),
+        name: String(acc.name || acc.id || '').trim(),
+        lastModifiedAt: typeof acc.lastModifiedAt === 'string' ? acc.lastModifiedAt : ''
+      })).filter(acc => acc.id && acc.name);
+    } catch {
+      return [];
+    }
+  }
+
+  function saveAccountsRegistry(list) {
+    localStorage.setItem(ACCOUNTS_REGISTRY_KEY, JSON.stringify(list));
+  }
+
+  function applyMenuLabel() {
+    const triggerLabel = document.getElementById('menuTriggerLabel');
+    const drawerTitle = document.getElementById('menuDrawerTitle');
+    if (triggerLabel) triggerLabel.textContent = MENU_DISPLAY_NAME;
+    if (drawerTitle) drawerTitle.textContent = MENU_DISPLAY_NAME;
+  }
 
   function initFirebase() {
     try {
@@ -281,7 +320,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function setSyncStatus(text, isError = false) {
     let badge = document.getElementById('cloudSyncStatus');
-    const brandContainer = document.querySelector('.brand');
+    const brandContainer = document.querySelector('.brand-text');
 
     if (!badge && brandContainer) {
       badge = document.createElement('div');
@@ -301,19 +340,58 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function updateActiveAccountHeader() {
     const metaEl = document.getElementById('activeAccountMeta');
-    const badgeEl = document.getElementById('activeAccountBadge');
-    if (!metaEl || !badgeEl) return;
+    const drawerNameEl = document.getElementById('drawerAccountName');
+    const drawerMetaEl = document.getElementById('drawerAccountMeta');
+
+    if (metaEl) {
+      metaEl.classList.add('hidden');
+    }
 
     if (!activeAccount) {
-      metaEl.classList.add('hidden');
+      if (drawerNameEl) drawerNameEl.textContent = 'Nenhuma conta conectada';
+      if (drawerMetaEl) drawerMetaEl.textContent = 'Escolha uma conta no modal para iniciar';
       return;
     }
 
-    metaEl.classList.remove('hidden');
     const modInfo = state.lastModifiedAt
-      ? ` • Atualizado ${formatDateTimePtBr(state.lastModifiedAt)}`
-      : '';
-    badgeEl.textContent = `Conta: ${activeAccount.name}${modInfo}`;
+      ? `Última alteração: ${formatDateTimePtBr(state.lastModifiedAt)}`
+      : 'Sem alterações registradas ainda';
+
+    if (drawerNameEl) drawerNameEl.textContent = activeAccount.name;
+    if (drawerMetaEl) drawerMetaEl.textContent = modInfo;
+  }
+
+  async function fetchAccountsFromFirestore() {
+    if (!firebaseReady || !db) {
+      setSyncStatus('Configure o firebaseConfig no script.js', true);
+      return accountsList;
+    }
+
+    try {
+      const snapshot = await db.collection(FIRESTORE_COLLECTION).get();
+      const remoteAccounts = [];
+
+      snapshot.forEach(doc => {
+        const data = doc.data() || {};
+        const name = String(data.accountName || data.name || doc.id).trim();
+        const lastModifiedAt = typeof data.lastModifiedAt === 'string' ? data.lastModifiedAt : '';
+        remoteAccounts.push({
+          id: doc.id,
+          name,
+          lastModifiedAt
+        });
+        saveLocalAccountState(doc.id, normalizeState(data));
+      });
+
+      accountsList = remoteAccounts;
+      saveAccountsRegistry(accountsList);
+      setSyncStatus('Firebase sincronizado');
+      return accountsList;
+    } catch (err) {
+      console.error('Erro ao buscar contas no Firestore:', err);
+      setSyncStatus('Erro ao ler contas no Firebase', true);
+      return accountsList;
+    }
   }
 
   async function loadAccountFromFirestore(accountId) {
@@ -326,12 +404,16 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const doc = await db.collection(FIRESTORE_COLLECTION).doc(accountId).get();
       if (doc.exists) {
-        state = normalizeState(doc.data());
+        const data = doc.data() || {};
+        const resolvedName = String(data.accountName || data.name || activeAccount?.name || accountId).trim();
+        if (activeAccount && activeAccount.id === accountId) {
+          activeAccount = { ...activeAccount, name: resolvedName };
+        }
+        state = normalizeState(data);
         saveLocalAccountState(accountId, state);
         renderAll();
         setSyncStatus('Firebase sincronizado');
       } else {
-        // Cria o documento inicial da conta caso ainda não exista no Firestore
         const initialPayload = {
           ...getEmptyState(),
           accountId,
@@ -343,7 +425,7 @@ document.addEventListener('DOMContentLoaded', () => {
         state = normalizeState(initialPayload);
         saveLocalAccountState(accountId, state);
         renderAll();
-        setSyncStatus('Conta criada no Firebase');
+        setSyncStatus('Conta salva no Firebase');
       }
     } catch (err) {
       console.error('Erro ao ler conta no Firestore:', err);
@@ -384,22 +466,47 @@ document.addEventListener('DOMContentLoaded', () => {
       });
   }
 
-  // Controle do modal obrigatório de seleção de conta
-  function openAccountGateModal() {
-    const modal = document.getElementById('modalAccountSelect');
-    const list = document.getElementById('accountChoicesList');
-    if (!modal || !list) return;
+  function resetCreateAccountForm() {
+    const showBtn = document.getElementById('btnShowCreateAccount');
+    const form = document.getElementById('formNewAccount');
+    const input = document.getElementById('newAccountName');
+    if (form) form.classList.add('hidden');
+    if (showBtn) showBtn.classList.remove('hidden');
+    if (input) input.value = '';
+  }
 
-    list.innerHTML = AVAILABLE_ACCOUNTS.map(acc => {
+  function openCreateAccountForm() {
+    const showBtn = document.getElementById('btnShowCreateAccount');
+    const form = document.getElementById('formNewAccount');
+    const input = document.getElementById('newAccountName');
+    if (showBtn) showBtn.classList.add('hidden');
+    if (form) form.classList.remove('hidden');
+    if (input) {
+      input.value = '';
+      requestAnimationFrame(() => input.focus());
+    }
+  }
+
+  function renderAccountChoices() {
+    const list = document.getElementById('accountChoicesList');
+    if (!list) return;
+
+    if (!accountsList || accountsList.length === 0) {
+      list.innerHTML = `<div class="empty-state">Nenhuma conta encontrada no banco. Clique em <strong>+ Criar Conta</strong> para cadastrar.</div>`;
+      return;
+    }
+
+    list.innerHTML = accountsList.map(acc => {
       const localCached = loadLocalAccountState(acc.id);
-      const lastModText = localCached.lastModifiedAt
-        ? `Última edição: ${formatDateTimePtBr(localCached.lastModifiedAt)}`
-        : 'Pronta para uso';
+      const lastModIso = acc.lastModifiedAt || localCached.lastModifiedAt;
+      const lastModText = lastModIso
+        ? `Última edição: ${formatDateTimePtBr(lastModIso)}`
+        : 'Conta cadastrada';
       return `
         <button type="button" class="account-choice-btn" data-select-account="${acc.id}">
           <div>
             <strong>${acc.name}</strong>
-            <small>${acc.role} • ${lastModText}</small>
+            <small>${lastModText}</small>
           </div>
           <span class="badge">Entrar</span>
         </button>
@@ -409,18 +516,24 @@ document.addEventListener('DOMContentLoaded', () => {
     list.querySelectorAll('[data-select-account]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const chosenId = btn.getAttribute('data-select-account');
-        const found = AVAILABLE_ACCOUNTS.find(a => a.id === chosenId);
+        const found = accountsList.find(a => a.id === chosenId);
         if (!found) return;
         await selectAccount(found);
       });
     });
+  }
 
-    modal.classList.remove('hidden');
+  async function openAccountGateModal() {
+    resetCreateAccountForm();
+    renderAccountChoices();
+    openModal('modalAccountSelect');
+    await fetchAccountsFromFirestore();
+    renderAccountChoices();
   }
 
   function closeAccountGateModal() {
-    const modal = document.getElementById('modalAccountSelect');
-    if (modal) modal.classList.add('hidden');
+    resetCreateAccountForm();
+    closeModal('modalAccountSelect');
   }
 
   async function selectAccount(account) {
@@ -431,7 +544,56 @@ document.addEventListener('DOMContentLoaded', () => {
     await loadAccountFromFirestore(account.id);
   }
 
-  // Controle de Expandir / Diminuir das seções inferiores
+  const btnShowCreateAccount = document.getElementById('btnShowCreateAccount');
+  if (btnShowCreateAccount) {
+    btnShowCreateAccount.addEventListener('click', openCreateAccountForm);
+  }
+
+  const btnCancelCreateAccount = document.getElementById('btnCancelCreateAccount');
+  if (btnCancelCreateAccount) {
+    btnCancelCreateAccount.addEventListener('click', resetCreateAccountForm);
+  }
+
+  const formNewAccount = document.getElementById('formNewAccount');
+  if (formNewAccount) {
+    formNewAccount.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nameInput = document.getElementById('newAccountName');
+      const cleanName = nameInput ? nameInput.value.trim() : '';
+      if (!cleanName) return;
+
+      const newId = slugifyAccountId(cleanName);
+      const nowIso = new Date().toISOString();
+      const emptyAccountState = getEmptyState();
+      emptyAccountState.lastModifiedAt = nowIso;
+      emptyAccountState.lastModifiedBy = cleanName;
+
+      const newAcc = {
+        id: newId,
+        name: cleanName,
+        lastModifiedAt: nowIso
+      };
+
+      accountsList.push(newAcc);
+      saveAccountsRegistry(accountsList);
+      saveLocalAccountState(newId, emptyAccountState);
+
+      if (firebaseReady && db) {
+        try {
+          await db.collection(FIRESTORE_COLLECTION).doc(newId).set({
+            ...emptyAccountState,
+            accountId: newId,
+            accountName: cleanName
+          });
+        } catch (err) {
+          console.error('Erro ao criar conta no Firestore:', err);
+        }
+      }
+
+      await selectAccount(newAcc);
+    });
+  }
+
   function applyCollapsibleState(key) {
     const isExpanded = Boolean(panelExpanded[key]);
     const map = {
@@ -494,12 +656,19 @@ document.addEventListener('DOMContentLoaded', () => {
     return true;
   }
 
-  // Controle de Modais
   function openModal(id) {
     if (id !== 'modalAccountSelect' && !ensureAccountSelected()) return;
     const el = document.getElementById(id);
     if (!el) return;
+
+    if (modalCloseTimers.has(id)) {
+      clearTimeout(modalCloseTimers.get(id));
+      modalCloseTimers.delete(id);
+    }
+
+    el.classList.remove('is-closing');
     el.classList.remove('hidden');
+
     el.querySelectorAll('.currency-input').forEach(input => {
       if (!input.value.trim()) input.value = '0,00';
     });
@@ -510,13 +679,60 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function closeModal(id) {
     const el = document.getElementById(id);
-    if (el) el.classList.add('hidden');
+    if (!el || el.classList.contains('hidden')) return;
+
+    if (modalCloseTimers.has(id)) {
+      clearTimeout(modalCloseTimers.get(id));
+    }
+
+    el.classList.add('is-closing');
+    const timer = setTimeout(() => {
+      el.classList.add('hidden');
+      el.classList.remove('is-closing');
+      modalCloseTimers.delete(id);
+    }, 190);
+
+    modalCloseTimers.set(id, timer);
+
     if (id === 'modalCardInvoice') {
       activeInvoiceCardId = null;
     }
+    if (id === 'modalDeleteConfirm') {
+      pendingDeleteAction = null;
+    }
   }
 
-  // Modal de Fatura Expandida de um Cartão
+  function openDeleteConfirmModal({ title, message, onConfirm }) {
+    if (!ensureAccountSelected()) return;
+    pendingDeleteAction = typeof onConfirm === 'function' ? onConfirm : null;
+
+    const titleEl = document.getElementById('deleteConfirmTitle');
+    const msgEl = document.getElementById('deleteConfirmMessage');
+
+    if (titleEl) titleEl.textContent = title || 'Confirmar Exclusão';
+    if (msgEl) msgEl.textContent = message || 'Tem certeza de que deseja excluir este item?';
+
+    openModal('modalDeleteConfirm');
+  }
+
+  const btnCancelDelete = document.getElementById('btnCancelDelete');
+  if (btnCancelDelete) {
+    btnCancelDelete.addEventListener('click', () => {
+      closeModal('modalDeleteConfirm');
+    });
+  }
+
+  const btnConfirmDelete = document.getElementById('btnConfirmDelete');
+  if (btnConfirmDelete) {
+    btnConfirmDelete.addEventListener('click', () => {
+      const actionToRun = pendingDeleteAction;
+      closeModal('modalDeleteConfirm');
+      if (actionToRun) {
+        actionToRun();
+      }
+    });
+  }
+
   function openCardInvoiceModal(cardId) {
     if (!ensureAccountSelected()) return;
     activeInvoiceCardId = cardId;
@@ -603,15 +819,21 @@ document.addEventListener('DOMContentLoaded', () => {
       itemsEl.querySelectorAll('[data-modal-delete-purchase]').forEach(btn => {
         btn.addEventListener('click', () => {
           const id = btn.getAttribute('data-modal-delete-purchase');
-          state.purchases = state.purchases.filter(p => p.id !== id);
-          persistState({ markModification: true });
-          renderAll();
+          const targetPurchase = state.purchases.find(p => p.id === id);
+          openDeleteConfirmModal({
+            title: 'Excluir Lançamento',
+            message: `Tem certeza de que deseja excluir "${targetPurchase?.desc || 'este lançamento'}" da fatura?`,
+            onConfirm: () => {
+              state.purchases = state.purchases.filter(p => p.id !== id);
+              persistState({ markModification: true });
+              renderAll();
+            }
+          });
         });
       });
     }
   }
 
-  // Tela de Dados e Planilha
   const btnToggleDataMenu = document.getElementById('btnToggleDataMenu');
   const btnCloseDataMenu = document.getElementById('btnCloseDataMenu');
   const dataActionsDrawer = document.getElementById('dataActionsDrawer');
@@ -651,7 +873,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Trocar de conta
   const btnSwitchAccount = document.getElementById('btnSwitchAccount');
   if (btnSwitchAccount) {
     btnSwitchAccount.addEventListener('click', () => {
@@ -660,7 +881,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Alternância entre Compra à Vista/Parcelada e Recorrente no Cartão
   const purchaseKindSelect = document.getElementById('purchaseKind');
   const purchaseInstallmentRow = document.getElementById('purchaseInstallmentRow');
   const purchaseRecurringRow = document.getElementById('purchaseRecurringRow');
@@ -691,7 +911,6 @@ document.addEventListener('DOMContentLoaded', () => {
     purchaseKindSelect.addEventListener('change', syncPurchaseKindFields);
   }
 
-  // Alternância entre Recorrente Fixo, Recorrente Variável e Parcelado Fora do Cartão
   const fixedBehaviorSelect = document.getElementById('fixedBehavior');
   const fixedSingleAmountRow = document.getElementById('fixedSingleAmountRow');
   const fixedInstallmentRow = document.getElementById('fixedInstallmentRow');
@@ -745,7 +964,6 @@ document.addEventListener('DOMContentLoaded', () => {
     fixedBehaviorSelect.addEventListener('change', syncFixedBehaviorFields);
   }
 
-  // Eventos dos botões do topo e ações rápidas
   document.getElementById('btnPrevMonth').addEventListener('click', () => {
     selectedMonth = shiftMonth(selectedMonth, -1);
     renderAll();
@@ -788,7 +1006,6 @@ document.addEventListener('DOMContentLoaded', () => {
     openModal('modalIncome');
   });
 
-  // Fechar modais no botão X ou clicando fora (exceto modalAccountSelect)
   document.querySelectorAll('[data-close-modal]').forEach(btn => {
     btn.addEventListener('click', () => {
       closeModal(btn.getAttribute('data-close-modal'));
@@ -807,7 +1024,6 @@ document.addEventListener('DOMContentLoaded', () => {
     recCheckbox.checked = e.target.value === 'Salário Fixo';
   });
 
-  // Submissão: Novo Cartão
   document.getElementById('formCard').addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
@@ -832,7 +1048,6 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAll();
   });
 
-  // Submissão: Compra à Vista/Parcelada ou Recorrente no Cartão
   document.getElementById('formPurchase').addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
@@ -886,14 +1101,12 @@ document.addEventListener('DOMContentLoaded', () => {
     updateModalInvoicesTotal();
   });
 
-  // Submissão: Despesa Fora do Cartão
   document.getElementById('formFixed').addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
     const behavior = normalizeBehavior(fixedBehaviorSelect ? fixedBehaviorSelect.value : 'FIXED');
     const channel = document.getElementById('fixedChannel').value || 'Boleto';
     const desc = document.getElementById('fixedDesc').value.trim();
-    const day = parseInt(document.getElementById('fixedDay').value, 10) || 10;
 
     if (!desc) {
       alert('Informe uma descrição para a cobrança.');
@@ -903,6 +1116,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (behavior === 'INSTALLMENT') {
       const totalInstallmentAmount = roundMoney(fixedTotalInstallmentAmountInput.value);
       const installments = Math.max(2, parseInt(document.getElementById('fixedInstallments').value, 10) || 2);
+      const day = parseInt(document.getElementById('fixedDayInstallment').value, 10) || 10;
       if (totalInstallmentAmount <= 0) {
         alert('Informe o valor total do parcelamento maior que zero.');
         return;
@@ -922,6 +1136,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     } else {
       const amount = roundMoney(fixedAmountInput.value);
+      const day = parseInt(document.getElementById('fixedDay').value, 10) || 10;
       if (amount <= 0) {
         alert('Informe um valor maior que zero.');
         return;
@@ -950,7 +1165,6 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAll();
   });
 
-  // Submissão: Receita
   document.getElementById('formIncome').addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
@@ -976,7 +1190,6 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAll();
   });
 
-  // Zerar dados da conta ativa
   document.getElementById('btnResetDemo').addEventListener('click', () => {
     if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
@@ -1216,18 +1429,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
     grid.querySelectorAll('[data-delete-card]').forEach(btn => {
       btn.addEventListener('click', () => {
-        if (!ensureAccountSelected()) return;
         const id = btn.getAttribute('data-delete-card');
-        if (confirm('Excluir este cartão e seus lançamentos vinculados?')) {
-          state.cards = state.cards.filter(c => c.id !== id);
-          state.purchases = state.purchases.filter(p => p.cardId !== id);
-          state.fixedBills = state.fixedBills.filter(f => f.cardId !== id);
-          if (activeInvoiceCardId === id) {
-            closeModal('modalCardInvoice');
+        const targetCard = state.cards.find(c => c.id === id);
+        openDeleteConfirmModal({
+          title: 'Excluir Cartão',
+          message: `Tem certeza de que deseja excluir o cartão "${targetCard ? `${targetCard.bank} • ${targetCard.alias}` : 'selecionado'}" e seus lançamentos vinculados?`,
+          onConfirm: () => {
+            state.cards = state.cards.filter(c => c.id !== id);
+            state.purchases = state.purchases.filter(p => p.cardId !== id);
+            state.fixedBills = state.fixedBills.filter(f => f.cardId !== id);
+            if (activeInvoiceCardId === id) {
+              closeModal('modalCardInvoice');
+            }
+            persistState({ markModification: true });
+            renderAll();
           }
-          persistState({ markModification: true });
-          renderAll();
-        }
+        });
       });
     });
   }
@@ -1258,10 +1475,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const outsideEl = document.getElementById('fixedOutsideTotal');
     const insideCardEl = document.getElementById('fixedInsideCardTotal');
     const collapsedTotalEl = document.getElementById('fixedCollapsedTotal');
+    const collapsedOutsideEl = document.getElementById('fixedCollapsedOutsideTotal');
+    const collapsedInsideCardEl = document.getElementById('fixedCollapsedInsideCardTotal');
 
     if (outsideEl) outsideEl.textContent = formatBRL(outsideTotal);
     if (insideCardEl) insideCardEl.textContent = formatBRL(insideCardTotal);
     if (collapsedTotalEl) collapsedTotalEl.textContent = formatBRL(totalFixed);
+    if (collapsedOutsideEl) collapsedOutsideEl.textContent = formatBRL(outsideTotal);
+    if (collapsedInsideCardEl) collapsedInsideCardEl.textContent = formatBRL(insideCardTotal);
 
     if (activeBills.length === 0) {
       list.innerHTML = `<li class="empty-state">Nenhuma cobrança registrada para este mês.</li>`;
@@ -1356,11 +1577,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     list.querySelectorAll('[data-delete-fixed]').forEach(btn => {
       btn.addEventListener('click', () => {
-        if (!ensureAccountSelected()) return;
         const id = btn.getAttribute('data-delete-fixed');
-        state.fixedBills = state.fixedBills.filter(f => f.id !== id);
-        persistState({ markModification: true });
-        renderAll();
+        const targetBill = state.fixedBills.find(f => f.id === id);
+        openDeleteConfirmModal({
+          title: 'Excluir Cobrança',
+          message: `Tem certeza de que deseja excluir "${targetBill?.desc || 'esta cobrança'}"?`,
+          onConfirm: () => {
+            state.fixedBills = state.fixedBills.filter(f => f.id !== id);
+            persistState({ markModification: true });
+            renderAll();
+          }
+        });
       });
     });
   }
@@ -1420,16 +1647,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     list.querySelectorAll('[data-delete-income]').forEach(btn => {
       btn.addEventListener('click', () => {
-        if (!ensureAccountSelected()) return;
         const id = btn.getAttribute('data-delete-income');
-        state.incomes = state.incomes.filter(i => i.id !== id);
-        persistState({ markModification: true });
-        renderAll();
+        const targetIncome = state.incomes.find(i => i.id === id);
+        openDeleteConfirmModal({
+          title: 'Excluir Receita',
+          message: `Tem certeza de que deseja excluir a receita "${targetIncome?.desc || 'selecionada'}"?`,
+          onConfirm: () => {
+            state.incomes = state.incomes.filter(i => i.id !== id);
+            persistState({ markModification: true });
+            renderAll();
+          }
+        });
       });
     });
   }
 
-  // Exportação para Excel (.csv com BOM UTF-8 e separador ;)
   document.getElementById('btnExportCsv').addEventListener('click', () => {
     if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
@@ -1469,7 +1701,6 @@ document.addEventListener('DOMContentLoaded', () => {
     URL.revokeObjectURL(url);
   });
 
-  // Importação do Excel (.csv)
   document.getElementById('inputImportCsv').addEventListener('change', (e) => {
     if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
@@ -1547,7 +1778,7 @@ document.addEventListener('DOMContentLoaded', () => {
     reader.readAsText(file, 'UTF-8');
   });
 
-  // Inicialização
+  applyMenuLabel();
   bindBankCurrencyInputs();
   bindCollapsibleButtons();
   syncFixedBehaviorFields();
