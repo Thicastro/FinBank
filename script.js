@@ -12,6 +12,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // Nome customizável do menu superior
   const MENU_DISPLAY_NAME = 'Menu';
 
+  // Marco inicial de lançamentos: meses anteriores ficam zerados
+  const LAUNCH_START_MONTH = '2026-12';
+
   const ACCOUNTS_REGISTRY_KEY = 'finbank_accounts_registry_v1';
   const FIRESTORE_COLLECTION = 'contas_finbank';
   const STORAGE_PREFIX = 'finbank_firebase_v1_';
@@ -21,14 +24,9 @@ document.addEventListener('DOMContentLoaded', () => {
   let accountsList = loadCachedAccountsRegistry();
   let activeAccount = null;
   let state = getEmptyState();
-  let selectedMonth = getCurrentMonthKey();
+  let selectedMonth = LAUNCH_START_MONTH;
   let activeInvoiceCardId = null;
   let pendingDeleteAction = null;
-
-  const panelExpanded = {
-    fixed: false,
-    income: false
-  };
 
   const modalCloseTimers = new Map();
 
@@ -116,6 +114,15 @@ document.addEventListener('DOMContentLoaded', () => {
     return (ty - sy) * 12 + (tm - sm);
   }
 
+  function isBeforeLaunchFloor(monthKey) {
+    return monthDiff(LAUNCH_START_MONTH, monthKey) < 0;
+  }
+
+  function clampToLaunchFloor(monthKey) {
+    if (!monthKey) return LAUNCH_START_MONTH;
+    return isBeforeLaunchFloor(monthKey) ? LAUNCH_START_MONTH : monthKey;
+  }
+
   function formatMonthLabel(monthKey) {
     const [y, m] = monthKey.split('-').map(Number);
     const date = new Date(y, m - 1, 1);
@@ -132,6 +139,14 @@ document.addEventListener('DOMContentLoaded', () => {
       hour: '2-digit',
       minute: '2-digit'
     });
+  }
+
+  function escapeAttr(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
   }
 
   function roundMoney(val) {
@@ -267,13 +282,17 @@ document.addEventListener('DOMContentLoaded', () => {
       purchases: Array.isArray(safe.purchases) ? safe.purchases.map(p => ({
         ...p,
         amount: roundMoney(p.amount),
-        installments: Math.max(1, parseInt(p.installments, 10) || 1)
+        installments: Math.max(1, parseInt(p.installments, 10) || 1),
+        startMonth: clampToLaunchFloor(p.startMonth || LAUNCH_START_MONTH),
+        endMonth: typeof p.endMonth === 'string' && p.endMonth ? clampToLaunchFloor(p.endMonth) : ''
       })) : [],
       fixedBills: Array.isArray(safe.fixedBills) ? safe.fixedBills.map(f => {
         const behavior = normalizeBehavior(f.behavior);
         const monthlyAmounts = f.monthlyAmounts && typeof f.monthlyAmounts === 'object'
           ? Object.fromEntries(
-            Object.entries(f.monthlyAmounts).map(([k, v]) => [k, roundMoney(v)])
+            Object.entries(f.monthlyAmounts)
+              .filter(([k]) => !isBeforeLaunchFloor(k))
+              .map(([k, v]) => [k, roundMoney(v)])
           )
           : {};
         const installments = behavior === 'INSTALLMENT'
@@ -289,13 +308,16 @@ document.addEventListener('DOMContentLoaded', () => {
           day: parseInt(f.day, 10) || 1,
           method: f.method === 'CARD' ? 'CARD' : 'BOLETO',
           cardId: f.method === 'CARD' ? (f.cardId || '') : '',
-          startMonth: f.startMonth || ''
+          startMonth: clampToLaunchFloor(f.startMonth || LAUNCH_START_MONTH),
+          endMonth: typeof f.endMonth === 'string' && f.endMonth ? clampToLaunchFloor(f.endMonth) : ''
         };
       }) : [],
       incomes: Array.isArray(safe.incomes) ? safe.incomes.map(i => ({
         ...i,
         amount: roundMoney(i.amount),
-        recurring: Boolean(i.recurring)
+        recurring: Boolean(i.recurring),
+        month: clampToLaunchFloor(i.month || LAUNCH_START_MONTH),
+        endMonth: typeof i.endMonth === 'string' && i.endMonth ? clampToLaunchFloor(i.endMonth) : ''
       })) : [],
       paidInvoices: safe.paidInvoices && typeof safe.paidInvoices === 'object' ? safe.paidInvoices : {},
       paidBoletos: safe.paidBoletos && typeof safe.paidBoletos === 'object' ? safe.paidBoletos : {},
@@ -594,53 +616,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function applyCollapsibleState(key) {
-    const isExpanded = Boolean(panelExpanded[key]);
-    const map = {
-      fixed: {
-        btn: 'btnToggleFixed',
-        body: 'fixedCollapsibleBody',
-        summary: 'fixedCollapsedSummary'
-      },
-      income: {
-        btn: 'btnToggleIncome',
-        body: 'incomeCollapsibleBody',
-        summary: 'incomeCollapsedSummary'
-      }
-    };
-
-    const cfg = map[key];
-    if (!cfg) return;
-
-    const btnEl = document.getElementById(cfg.btn);
-    const bodyEl = document.getElementById(cfg.body);
-    const summaryEl = document.getElementById(cfg.summary);
-
-    if (bodyEl) bodyEl.classList.toggle('hidden', !isExpanded);
-    if (summaryEl) summaryEl.classList.toggle('hidden', isExpanded);
-    if (btnEl) {
-      btnEl.textContent = isExpanded ? 'Diminuir' : 'Expandir';
-      btnEl.setAttribute('aria-expanded', String(isExpanded));
-    }
-  }
-
-  function bindCollapsibleButtons() {
-    const buttons = [
-      { id: 'btnToggleFixed', key: 'fixed' },
-      { id: 'btnToggleIncome', key: 'income' }
-    ];
-
-    buttons.forEach(({ id, key }) => {
-      const btn = document.getElementById(id);
-      if (!btn) return;
-      btn.addEventListener('click', () => {
-        panelExpanded[key] = !panelExpanded[key];
-        applyCollapsibleState(key);
-      });
-      applyCollapsibleState(key);
-    });
-  }
-
   function updateModalInvoicesTotal() {
     const modalTotalEl = document.getElementById('modalInvoicesTotalValue');
     if (!modalTotalEl) return;
@@ -733,6 +708,121 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function startInlineRename({ titleEl, currentValue, onCommit }) {
+    if (!titleEl || titleEl.dataset.renaming === 'true') return;
+    titleEl.dataset.renaming = 'true';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = currentValue;
+    input.className = 'inline-rename-input';
+    input.setAttribute('aria-label', 'Renomear item');
+    input.style.cssText = [
+      'width: 100%',
+      'max-width: 280px',
+      'padding: 2px 6px',
+      'font: inherit',
+      'font-weight: 600',
+      'color: inherit',
+      'background: rgba(15, 23, 42, 0.9)',
+      'border: 1px solid #38bdf8',
+      'border-radius: 6px',
+      'outline: none'
+    ].join(';');
+
+    titleEl.innerHTML = '';
+    titleEl.appendChild(input);
+
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+
+    let finished = false;
+
+    const finish = (shouldSave) => {
+      if (finished) return;
+      finished = true;
+      delete titleEl.dataset.renaming;
+
+      const typed = input.value.trim();
+      if (shouldSave && typed && typed !== currentValue) {
+        onCommit(typed);
+      } else {
+        renderAll();
+      }
+    };
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+
+    input.addEventListener('blur', () => {
+      finish(true);
+    });
+  }
+
+  function applyPurchaseEditFromMonth(purchase, monthKey, newDesc, newTotalAmount, newInstallments) {
+    const cleanDesc = newDesc.trim();
+    const cleanTotal = roundMoney(newTotalAmount);
+    const cleanInstallments = Math.max(1, parseInt(newInstallments, 10) || 1);
+    const effectiveStart = clampToLaunchFloor(monthKey);
+    const originMonth = clampToLaunchFloor(purchase.startMonth || effectiveStart);
+
+    if (monthDiff(originMonth, effectiveStart) <= 0) {
+      purchase.desc = cleanDesc;
+      purchase.amount = cleanTotal;
+      purchase.installments = cleanInstallments;
+      purchase.startMonth = effectiveStart;
+      purchase.endMonth = '';
+      return;
+    }
+
+    const prevMonth = shiftMonth(effectiveStart, -1);
+    const existingEnd = purchase.endMonth || '';
+    purchase.endMonth = existingEnd && monthDiff(existingEnd, prevMonth) > 0 ? existingEnd : prevMonth;
+
+    const continuationPurchase = {
+      id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      cardId: purchase.cardId,
+      desc: cleanDesc,
+      amount: cleanTotal,
+      installments: cleanInstallments,
+      startMonth: effectiveStart,
+      endMonth: existingEnd
+    };
+    state.purchases.push(continuationPurchase);
+  }
+
+  function editPurchaseInline(rowEl, id) {
+    if (!ensureAccountSelected()) return;
+    const purchase = state.purchases.find(p => p.id === id);
+    if (!purchase) return;
+    const titleEl = rowEl ? rowEl.querySelector('.item-title-text') : null;
+
+    startInlineRename({
+      titleEl,
+      currentValue: purchase.desc,
+      onCommit: (nextDesc) => {
+        applyPurchaseEditFromMonth(
+          purchase,
+          selectedMonth,
+          nextDesc,
+          purchase.amount,
+          purchase.installments
+        );
+        persistState({ markModification: true });
+        renderAll();
+      }
+    });
+  }
+
   function openCardInvoiceModal(cardId) {
     if (!ensureAccountSelected()) return;
     activeInvoiceCardId = cardId;
@@ -802,19 +892,41 @@ document.addEventListener('DOMContentLoaded', () => {
         itemsEl.innerHTML = cardItems.map(item => `
           <div class="item-row">
             <div class="item-info">
-              <strong>${item.desc}</strong>
+              <strong class="item-title-text">${escapeAttr(item.desc)}</strong>
               <small>${item.installmentLabel}</small>
             </div>
             <div class="item-right">
               <strong>${formatBRL(item.amount)}</strong>
               ${item.sourceType === 'PURCHASE'
-                ? `<button type="button" class="btn btn-ghost btn-sm" data-modal-delete-purchase="${item.id}">Excluir</button>`
-                : `<span class="badge">Recorrente</span>`
+                ? `
+                  <button type="button" class="btn-icon" data-modal-edit-purchase="${item.id}" title="Renomear a partir deste mês">&#9998;</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-purchase="${item.id}">Excluir</button>
+                `
+                : `
+                  <button type="button" class="btn-icon" data-modal-edit-fixed="${item.id}" title="Renomear a partir deste mês">&#9998;</button>
+                  <span class="badge">Recorrente</span>
+                `
               }
             </div>
           </div>
         `).join('');
       }
+
+      itemsEl.querySelectorAll('[data-modal-edit-purchase]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-modal-edit-purchase');
+          const rowEl = btn.closest('.item-row');
+          editPurchaseInline(rowEl, id);
+        });
+      });
+
+      itemsEl.querySelectorAll('[data-modal-edit-fixed]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-modal-edit-fixed');
+          const rowEl = btn.closest('.item-row');
+          editFixedBillInline(rowEl, id);
+        });
+      });
 
       itemsEl.querySelectorAll('[data-modal-delete-purchase]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -832,6 +944,366 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       });
     }
+  }
+
+  function applyFixedBillEditFromMonth(bill, monthKey, newDesc, newAmount) {
+    const cleanDesc = newDesc.trim();
+    const cleanAmount = roundMoney(newAmount);
+    const effectiveStart = clampToLaunchFloor(monthKey);
+
+    if (bill.behavior === 'VARIABLE' || bill.behavior === 'INSTALLMENT') {
+      bill.desc = cleanDesc;
+      setFixedBillAmountForMonth(bill, effectiveStart, cleanAmount);
+      return;
+    }
+
+    const originMonth = clampToLaunchFloor(bill.startMonth || effectiveStart);
+    if (monthDiff(originMonth, effectiveStart) <= 0) {
+      bill.desc = cleanDesc;
+      bill.amount = cleanAmount;
+      bill.startMonth = effectiveStart;
+      bill.endMonth = '';
+      return;
+    }
+
+    const prevMonth = shiftMonth(effectiveStart, -1);
+    const existingEnd = bill.endMonth || '';
+    bill.endMonth = existingEnd && monthDiff(existingEnd, prevMonth) > 0 ? existingEnd : prevMonth;
+
+    const continuationBill = {
+      ...bill,
+      id: `f_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      desc: cleanDesc,
+      amount: cleanAmount,
+      startMonth: effectiveStart,
+      endMonth: existingEnd,
+      monthlyAmounts: {}
+    };
+    state.fixedBills.push(continuationBill);
+  }
+
+  function editFixedBillInline(rowEl, id) {
+    if (!ensureAccountSelected()) return;
+    const bill = state.fixedBills.find(f => f.id === id);
+    if (!bill) return;
+    const titleEl = rowEl ? rowEl.querySelector('.item-title-text') : null;
+    const currentMonthVal = getFixedBillAmountForMonth(bill, selectedMonth);
+
+    startInlineRename({
+      titleEl,
+      currentValue: bill.desc,
+      onCommit: (nextDesc) => {
+        applyFixedBillEditFromMonth(bill, selectedMonth, nextDesc, currentMonthVal);
+        persistState({ markModification: true });
+        renderAll();
+      }
+    });
+  }
+
+  function applyIncomeEditFromMonth(inc, monthKey, newDesc, newAmount) {
+    const cleanDesc = newDesc.trim();
+    const cleanAmount = roundMoney(newAmount);
+    const effectiveStart = clampToLaunchFloor(monthKey);
+
+    if (!inc.recurring) {
+      inc.desc = cleanDesc;
+      inc.amount = cleanAmount;
+      return;
+    }
+
+    const originMonth = clampToLaunchFloor(inc.month || effectiveStart);
+    if (monthDiff(originMonth, effectiveStart) <= 0) {
+      inc.desc = cleanDesc;
+      inc.amount = cleanAmount;
+      inc.month = effectiveStart;
+      inc.endMonth = '';
+      return;
+    }
+
+    const prevMonth = shiftMonth(effectiveStart, -1);
+    const existingEnd = inc.endMonth || '';
+    inc.endMonth = existingEnd && monthDiff(existingEnd, prevMonth) > 0 ? existingEnd : prevMonth;
+
+    const continuationIncome = {
+      ...inc,
+      id: `i_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      desc: cleanDesc,
+      amount: cleanAmount,
+      month: effectiveStart,
+      endMonth: existingEnd
+    };
+    state.incomes.push(continuationIncome);
+  }
+
+  function editIncomeInline(rowEl, id) {
+    if (!ensureAccountSelected()) return;
+    const inc = state.incomes.find(i => i.id === id);
+    if (!inc) return;
+    const titleEl = rowEl ? rowEl.querySelector('.item-title-text') : null;
+
+    startInlineRename({
+      titleEl,
+      currentValue: inc.desc,
+      onCommit: (nextDesc) => {
+        applyIncomeEditFromMonth(inc, selectedMonth, nextDesc, inc.amount);
+        persistState({ markModification: true });
+        renderAll();
+      }
+    });
+  }
+
+  function renderFixedItemRowHtml(f) {
+    const card = state.cards.find(c => c.id === f.cardId);
+    const isVariable = f.behavior === 'VARIABLE';
+    const isInstallment = f.behavior === 'INSTALLMENT';
+    const displayAmount = getFixedBillAmountForMonth(f, selectedMonth);
+    const channelName = f.channel || (f.method === 'CARD' ? 'Cartão de Crédito' : 'Boleto');
+
+    let typeBadge = `<span class="badge">Recorrente Fixo</span>`;
+    if (isInstallment) {
+      const inst = getFixedInstallmentIndex(f, selectedMonth);
+      typeBadge = `<span class="badge-installment">Parcela ${inst.current}/${inst.total}</span>`;
+    } else if (isVariable) {
+      typeBadge = `<span class="badge-variable">Recorrente Variável</span>`;
+    }
+
+    const methodLabel = f.method === 'CARD'
+      ? `No Cartão: ${card ? `${card.bank} (${card.alias})` : 'Removido'} • Vence dia ${f.day}`
+      : `${channelName} • Vence dia ${f.day}`;
+
+    const boletoKey = `${selectedMonth}_${f.id}`;
+    const isPaid = Boolean(state.paidBoletos[boletoKey]);
+
+    return `
+      <div class="item-row">
+        <div class="item-info">
+          <div class="item-title-line">
+            <strong class="item-title-text">${escapeAttr(f.desc)}</strong>
+            ${typeBadge}
+          </div>
+          <small>${methodLabel}</small>
+        </div>
+        <div class="item-right">
+          <strong>${formatBRL(displayAmount)}</strong>
+          ${f.method !== 'CARD' ? `
+            <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-modal-toggle-boleto="${boletoKey}">
+              ${isPaid ? 'Pago' : 'Em Aberto'}
+            </button>
+          ` : `<span class="badge">Na Fatura</span>`}
+          <button type="button" class="btn-icon" data-modal-edit-fixed="${f.id}" title="Renomear a partir deste mês">&#9998;</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-fixed="${f.id}">Excluir</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindFixedModalRowEvents(container) {
+    if (!container) return;
+
+    container.querySelectorAll('[data-modal-toggle-boleto]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-modal-toggle-boleto');
+        state.paidBoletos[key] = !state.paidBoletos[key];
+        persistState({ markModification: true });
+        renderAll();
+      });
+    });
+
+    container.querySelectorAll('[data-modal-edit-fixed]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-modal-edit-fixed');
+        const rowEl = btn.closest('.item-row');
+        editFixedBillInline(rowEl, id);
+      });
+    });
+
+    container.querySelectorAll('[data-modal-delete-fixed]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-modal-delete-fixed');
+        const targetBill = state.fixedBills.find(f => f.id === id);
+        openDeleteConfirmModal({
+          title: 'Excluir Cobrança',
+          message: `Tem certeza de que deseja excluir "${targetBill?.desc || 'esta cobrança'}"?`,
+          onConfirm: () => {
+            state.fixedBills = state.fixedBills.filter(f => f.id !== id);
+            persistState({ markModification: true });
+            renderAll();
+          }
+        });
+      });
+    });
+  }
+
+  function openFixedDetailsModal() {
+    if (!ensureAccountSelected()) return;
+    renderFixedDetailsModal(true);
+    openModal('modalFixedDetails');
+  }
+
+  function renderFixedDetailsModal(forceRender = false) {
+    const modalEl = document.getElementById('modalFixedDetails');
+    if (!modalEl) return;
+    if (!forceRender && modalEl.classList.contains('hidden')) return;
+
+    const byDay = (a, b) => (parseInt(a.day, 10) || 1) - (parseInt(b.day, 10) || 1);
+
+    const outsideBills = state.fixedBills
+      .filter(f => f.method !== 'CARD' && isFixedActiveInMonth(f, selectedMonth))
+      .sort(byDay);
+
+    const insideCardBills = state.fixedBills
+      .filter(f => f.method === 'CARD' && isFixedActiveInMonth(f, selectedMonth))
+      .sort(byDay);
+
+    const outsideTotal = roundMoney(
+      outsideBills.reduce((acc, f) => acc + getFixedBillAmountForMonth(f, selectedMonth), 0)
+    );
+    const insideCardTotal = roundMoney(
+      insideCardBills.reduce((acc, f) => acc + getFixedBillAmountForMonth(f, selectedMonth), 0)
+    );
+    const totalFixed = roundMoney(outsideTotal + insideCardTotal);
+
+    const subtitleEl = document.getElementById('fixedDetailsModalSubtitle');
+    const summaryEl = document.getElementById('fixedDetailsModalSummary');
+    const itemsEl = document.getElementById('fixedDetailsModalItems');
+
+    if (subtitleEl) {
+      subtitleEl.textContent = `Cobranças de ${formatMonthLabel(selectedMonth)} • ${outsideBills.length + insideCardBills.length} item(ns) ativo(s)`;
+    }
+
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="invoice-modal-summary-top">
+          <span>Total geral de cobranças no mês:</span>
+          <strong>${formatBRL(totalFixed)}</strong>
+        </div>
+      `;
+    }
+
+    if (itemsEl) {
+      const outsideItemsHtml = outsideBills.length === 0
+        ? `<div class="empty-state">Nenhuma cobrança fora do cartão neste mês.</div>`
+        : outsideBills.map(renderFixedItemRowHtml).join('');
+
+      const insideCardItemsHtml = insideCardBills.length === 0
+        ? `<div class="empty-state">Nenhuma cobrança recorrente no cartão neste mês.</div>`
+        : insideCardBills.map(renderFixedItemRowHtml).join('');
+
+      itemsEl.innerHTML = `
+        <div class="invoice-modal-summary">
+          <div class="invoice-modal-summary-top">
+            <span>Fora do Cartão (${outsideBills.length}):</span>
+            <strong>${formatBRL(outsideTotal)}</strong>
+          </div>
+          <div class="invoice-modal-items">
+            ${outsideItemsHtml}
+          </div>
+        </div>
+
+        <div class="invoice-modal-summary">
+          <div class="invoice-modal-summary-top">
+            <span>No Cartão — Recorrentes (${insideCardBills.length}):</span>
+            <strong>${formatBRL(insideCardTotal)}</strong>
+          </div>
+          <div class="invoice-modal-items">
+            ${insideCardItemsHtml}
+          </div>
+        </div>
+      `;
+
+      bindFixedModalRowEvents(itemsEl);
+    }
+  }
+
+  function openIncomeDetailsModal() {
+    if (!ensureAccountSelected()) return;
+    renderIncomeDetailsModal(true);
+    openModal('modalIncomeDetails');
+  }
+
+  function renderIncomeDetailsModal(forceRender = false) {
+    const modalEl = document.getElementById('modalIncomeDetails');
+    if (!modalEl) return;
+    if (!forceRender && modalEl.classList.contains('hidden')) return;
+
+    const data = getMonthData(selectedMonth);
+    const activeIncomes = data.activeIncomes;
+    const totalIncome = data.totalIncome;
+
+    const subtitleEl = document.getElementById('incomeDetailsModalSubtitle');
+    const summaryEl = document.getElementById('incomeDetailsModalSummary');
+    const itemsEl = document.getElementById('incomeDetailsModalItems');
+
+    if (subtitleEl) {
+      subtitleEl.textContent = `Receitas de ${formatMonthLabel(selectedMonth)} • ${activeIncomes.length} entrada(s) ativa(s)`;
+    }
+
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="invoice-modal-summary-top">
+          <span>Total de receitas no mês:</span>
+          <strong class="income-text">${formatBRL(totalIncome)}</strong>
+        </div>
+        <div class="invoice-modal-summary-meta">
+          <span>Entradas ativas: ${activeIncomes.length}</span>
+          <span>Mês: ${formatMonthLabel(selectedMonth)}</span>
+        </div>
+      `;
+    }
+
+    if (itemsEl) {
+      if (activeIncomes.length === 0) {
+        itemsEl.innerHTML = `<div class="empty-state">Nenhuma receita registrada para ${formatMonthLabel(selectedMonth)}.</div>`;
+      } else {
+        itemsEl.innerHTML = activeIncomes.map(inc => `
+          <div class="item-row">
+            <div class="item-info">
+              <strong class="item-title-text">${escapeAttr(inc.desc)}</strong>
+              <small>${inc.type} • ${inc.recurring ? 'Recorrente mensal' : 'Entrada pontual'}</small>
+            </div>
+            <div class="item-right">
+              <strong style="color: var(--success)">${formatBRL(inc.amount)}</strong>
+              <button type="button" class="btn-icon" data-modal-edit-income="${inc.id}" title="Renomear a partir deste mês">&#9998;</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-income="${inc.id}">Excluir</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      itemsEl.querySelectorAll('[data-modal-edit-income]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-modal-edit-income');
+          const rowEl = btn.closest('.item-row');
+          editIncomeInline(rowEl, id);
+        });
+      });
+
+      itemsEl.querySelectorAll('[data-modal-delete-income]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-modal-delete-income');
+          const targetIncome = state.incomes.find(i => i.id === id);
+          openDeleteConfirmModal({
+            title: 'Excluir Receita',
+            message: `Tem certeza de que deseja excluir a receita "${targetIncome?.desc || 'selecionada'}"?`,
+            onConfirm: () => {
+              state.incomes = state.incomes.filter(i => i.id !== id);
+              persistState({ markModification: true });
+              renderAll();
+            }
+          });
+        });
+      });
+    }
+  }
+
+  const btnOpenFixedDetailsModal = document.getElementById('btnOpenFixedDetailsModal');
+  if (btnOpenFixedDetailsModal) {
+    btnOpenFixedDetailsModal.addEventListener('click', openFixedDetailsModal);
+  }
+
+  const btnOpenIncomeDetailsModal = document.getElementById('btnOpenIncomeDetailsModal');
+  if (btnOpenIncomeDetailsModal) {
+    btnOpenIncomeDetailsModal.addEventListener('click', openIncomeDetailsModal);
   }
 
   const btnToggleDataMenu = document.getElementById('btnToggleDataMenu');
@@ -1051,6 +1523,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('formPurchase').addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
+    const effectiveStart = clampToLaunchFloor(selectedMonth);
     const kind = purchaseKindSelect ? purchaseKindSelect.value : 'INSTALLMENT';
     const cardId = document.getElementById('purchaseCardId').value;
     const desc = document.getElementById('purchaseDesc').value.trim();
@@ -1073,7 +1546,8 @@ document.addEventListener('DOMContentLoaded', () => {
         day,
         method: 'CARD',
         cardId,
-        startMonth: selectedMonth
+        startMonth: effectiveStart,
+        endMonth: ''
       });
     } else {
       const totalAmount = roundMoney(purchaseAmountInput.value);
@@ -1087,7 +1561,8 @@ document.addEventListener('DOMContentLoaded', () => {
         desc,
         amount: totalAmount,
         installments: parseInt(document.getElementById('purchaseInstallments').value, 10),
-        startMonth: selectedMonth
+        startMonth: effectiveStart,
+        endMonth: ''
       };
       state.purchases.push(newPurchase);
     }
@@ -1104,6 +1579,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('formFixed').addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
+    const effectiveStart = clampToLaunchFloor(selectedMonth);
     const behavior = normalizeBehavior(fixedBehaviorSelect ? fixedBehaviorSelect.value : 'FIXED');
     const channel = document.getElementById('fixedChannel').value || 'Boleto';
     const desc = document.getElementById('fixedDesc').value.trim();
@@ -1132,7 +1608,8 @@ document.addEventListener('DOMContentLoaded', () => {
         day,
         method: 'BOLETO',
         cardId: '',
-        startMonth: selectedMonth
+        startMonth: effectiveStart,
+        endMonth: ''
       });
     } else {
       const amount = roundMoney(fixedAmountInput.value);
@@ -1148,11 +1625,12 @@ document.addEventListener('DOMContentLoaded', () => {
         behavior,
         channel,
         installments: 1,
-        monthlyAmounts: behavior === 'VARIABLE' ? { [selectedMonth]: amount } : {},
+        monthlyAmounts: behavior === 'VARIABLE' ? { [effectiveStart]: amount } : {},
         day,
         method: 'BOLETO',
         cardId: '',
-        startMonth: selectedMonth
+        startMonth: effectiveStart,
+        endMonth: ''
       });
     }
 
@@ -1168,6 +1646,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('formIncome').addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
+    const effectiveStart = clampToLaunchFloor(selectedMonth);
     const amount = roundMoney(document.getElementById('incomeAmount').value);
     if (amount <= 0) {
       alert('Informe um valor líquido maior que zero.');
@@ -1179,7 +1658,8 @@ document.addEventListener('DOMContentLoaded', () => {
       desc: document.getElementById('incomeDesc').value.trim(),
       amount,
       recurring: document.getElementById('incomeRecurring').checked,
-      month: selectedMonth
+      month: effectiveStart,
+      endMonth: ''
     };
     state.incomes.push(newIncome);
     persistState({ markModification: true });
@@ -1217,18 +1697,30 @@ document.addEventListener('DOMContentLoaded', () => {
     if (purchaseSelect) purchaseSelect.innerHTML = optionsHtml;
   }
 
+  function isWithinMonthBounds(startKey, endKey, monthKey) {
+    if (isBeforeLaunchFloor(monthKey)) return false;
+    const safeStart = clampToLaunchFloor(startKey);
+    if (safeStart && monthDiff(safeStart, monthKey) < 0) return false;
+    if (endKey && monthDiff(endKey, monthKey) > 0) return false;
+    return true;
+  }
+
   function isFixedActiveInMonth(f, monthKey) {
-    const diff = monthDiff(f.startMonth, monthKey);
+    const safeStart = clampToLaunchFloor(f.startMonth);
+    if (!isWithinMonthBounds(safeStart, f.endMonth, monthKey)) {
+      return false;
+    }
     if (f.behavior === 'INSTALLMENT') {
+      const diff = monthDiff(safeStart, monthKey);
       const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
       return diff >= 0 && diff < totalInstallments;
     }
-    if (!f.startMonth) return true;
-    return diff >= 0;
+    return true;
   }
 
   function getFixedInstallmentIndex(f, monthKey) {
-    const diff = monthDiff(f.startMonth, monthKey);
+    const safeStart = clampToLaunchFloor(f.startMonth);
+    const diff = monthDiff(safeStart, monthKey);
     const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
     return {
       current: diff + 1,
@@ -1237,6 +1729,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function getFixedBillAmountForMonth(f, monthKey) {
+    if (isBeforeLaunchFloor(monthKey)) return 0;
     if (f.behavior === 'INSTALLMENT') {
       const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
       return roundMoney(roundMoney(f.amount) / totalInstallments);
@@ -1253,6 +1746,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function setFixedBillAmountForMonth(f, monthKey, newAmount) {
     const clean = roundMoney(newAmount);
+    const safeMonth = clampToLaunchFloor(monthKey);
     if (f.behavior === 'INSTALLMENT') {
       const totalInstallments = Math.max(2, parseInt(f.installments, 10) || 2);
       f.amount = roundMoney(clean * totalInstallments);
@@ -1260,16 +1754,30 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!f.monthlyAmounts || typeof f.monthlyAmounts !== 'object') {
         f.monthlyAmounts = {};
       }
-      f.monthlyAmounts[monthKey] = clean;
+      f.monthlyAmounts[safeMonth] = clean;
     } else {
       f.amount = clean;
     }
   }
 
   function getMonthData(monthKey) {
+    if (isBeforeLaunchFloor(monthKey)) {
+      return {
+        activeIncomes: [],
+        totalIncome: 0,
+        monthCardItems: [],
+        outsideBills: [],
+        totalBoletos: 0,
+        totalInvoices: 0,
+        totalCommitted: 0
+      };
+    }
+
     const activeIncomes = state.incomes.filter(inc => {
-      if (inc.recurring) return monthDiff(inc.month, monthKey) >= 0;
-      return inc.month === monthKey;
+      const safeStart = clampToLaunchFloor(inc.month);
+      if (!isWithinMonthBounds(safeStart, inc.endMonth, monthKey)) return false;
+      if (inc.recurring) return monthDiff(safeStart, monthKey) >= 0;
+      return safeStart === monthKey;
     });
     const totalIncome = roundMoney(
       activeIncomes.reduce((acc, item) => acc + roundMoney(item.amount), 0)
@@ -1277,7 +1785,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const monthCardItems = [];
     state.purchases.forEach(p => {
-      const diff = monthDiff(p.startMonth, monthKey);
+      const safeStart = clampToLaunchFloor(p.startMonth);
+      if (!isWithinMonthBounds(safeStart, p.endMonth, monthKey)) return;
+      const diff = monthDiff(safeStart, monthKey);
       const installments = Math.max(1, parseInt(p.installments, 10) || 1);
       if (diff >= 0 && diff < installments) {
         const parcelaVal = roundMoney(roundMoney(p.amount) / installments);
@@ -1360,6 +1870,8 @@ document.addEventListener('DOMContentLoaded', () => {
     renderIncomes(data.activeIncomes);
     updateModalInvoicesTotal();
     renderCardInvoiceModal(false);
+    renderFixedDetailsModal(false);
+    renderIncomeDetailsModal(false);
   }
 
   function renderCards(monthCardItems) {
@@ -1450,15 +1962,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderFixedBills() {
-    const list = document.getElementById('fixedList');
-    const activeBills = state.fixedBills
-      .filter(f => isFixedActiveInMonth(f, selectedMonth))
-      .sort((a, b) => {
-        const aIsCard = a.method === 'CARD' ? 1 : 0;
-        const bIsCard = b.method === 'CARD' ? 1 : 0;
-        if (aIsCard !== bIsCard) return aIsCard - bIsCard;
-        return (parseInt(a.day, 10) || 1) - (parseInt(b.day, 10) || 1);
-      });
+    const activeBills = state.fixedBills.filter(f => isFixedActiveInMonth(f, selectedMonth));
 
     const outsideTotal = roundMoney(
       activeBills
@@ -1472,129 +1976,20 @@ document.addEventListener('DOMContentLoaded', () => {
     );
     const totalFixed = roundMoney(outsideTotal + insideCardTotal);
 
-    const outsideEl = document.getElementById('fixedOutsideTotal');
-    const insideCardEl = document.getElementById('fixedInsideCardTotal');
     const collapsedTotalEl = document.getElementById('fixedCollapsedTotal');
     const collapsedOutsideEl = document.getElementById('fixedCollapsedOutsideTotal');
     const collapsedInsideCardEl = document.getElementById('fixedCollapsedInsideCardTotal');
 
-    if (outsideEl) outsideEl.textContent = formatBRL(outsideTotal);
-    if (insideCardEl) insideCardEl.textContent = formatBRL(insideCardTotal);
     if (collapsedTotalEl) collapsedTotalEl.textContent = formatBRL(totalFixed);
     if (collapsedOutsideEl) collapsedOutsideEl.textContent = formatBRL(outsideTotal);
     if (collapsedInsideCardEl) collapsedInsideCardEl.textContent = formatBRL(insideCardTotal);
-
-    if (activeBills.length === 0) {
-      list.innerHTML = `<li class="empty-state">Nenhuma cobrança registrada para este mês.</li>`;
-      return;
-    }
-
-    list.innerHTML = activeBills.map(f => {
-      const card = state.cards.find(c => c.id === f.cardId);
-      const isVariable = f.behavior === 'VARIABLE';
-      const isInstallment = f.behavior === 'INSTALLMENT';
-      const displayAmount = getFixedBillAmountForMonth(f, selectedMonth);
-      const channelName = f.channel || (f.method === 'CARD' ? 'Cartão de Crédito' : 'Boleto');
-
-      let typeBadge = `<span class="badge">Recorrente Fixo</span>`;
-      if (isInstallment) {
-        const inst = getFixedInstallmentIndex(f, selectedMonth);
-        typeBadge = `<span class="badge-installment">Parcela ${inst.current}/${inst.total}</span>`;
-      } else if (isVariable) {
-        typeBadge = `<span class="badge-variable">Recorrente Variável</span>`;
-      }
-
-      const methodLabel = f.method === 'CARD'
-        ? `No Cartão: ${card ? `${card.bank} (${card.alias})` : 'Removido'} • Vence dia ${f.day}`
-        : `${channelName} • Vence dia ${f.day}`;
-
-      const boletoKey = `${selectedMonth}_${f.id}`;
-      const isPaid = Boolean(state.paidBoletos[boletoKey]);
-
-      return `
-        <li class="item-row">
-          <div class="item-info">
-            <strong>
-              ${f.desc}
-              ${typeBadge}
-            </strong>
-            <small>${methodLabel}</small>
-          </div>
-          <div class="item-right">
-            <strong>${formatBRL(displayAmount)}</strong>
-            ${f.method !== 'CARD' ? `
-              <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-toggle-boleto="${boletoKey}">
-                ${isPaid ? 'Pago' : 'Em Aberto'}
-              </button>
-            ` : `<span class="badge">Na Fatura</span>`}
-            <button type="button" class="btn-icon" data-edit-fixed="${f.id}" title="Editar valor ou descrição">&#9998;</button>
-            <button type="button" class="btn-icon" data-delete-fixed="${f.id}" title="Excluir cobrança">&#10005;</button>
-          </div>
-        </li>
-      `;
-    }).join('');
-
-    list.querySelectorAll('[data-toggle-boleto]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (!ensureAccountSelected()) return;
-        const key = btn.getAttribute('data-toggle-boleto');
-        state.paidBoletos[key] = !state.paidBoletos[key];
-        persistState({ markModification: true });
-        renderAll();
-      });
-    });
-
-    list.querySelectorAll('[data-edit-fixed]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (!ensureAccountSelected()) return;
-        const id = btn.getAttribute('data-edit-fixed');
-        const bill = state.fixedBills.find(f => f.id === id);
-        if (!bill) return;
-        const currentMonthVal = getFixedBillAmountForMonth(bill, selectedMonth);
-        const newDesc = prompt('Descrição da cobrança:', bill.desc);
-        if (newDesc === null) return;
-
-        let promptLabel = 'Novo valor mensal (ex.: 119,90):';
-        if (bill.behavior === 'VARIABLE') {
-          promptLabel = `Valor de ${formatMonthLabel(selectedMonth)} (ex.: 148,50):`;
-        } else if (bill.behavior === 'INSTALLMENT') {
-          promptLabel = `Valor da parcela de ${formatMonthLabel(selectedMonth)} (ex.: 250,00):`;
-        }
-
-        const newValRaw = prompt(promptLabel, formatNumberInput(currentMonthVal));
-        if (newValRaw === null) return;
-        const newAmount = roundMoney(newValRaw);
-        if (!newDesc.trim() || newAmount <= 0) {
-          alert('Informe uma descrição válida e um valor maior que zero.');
-          return;
-        }
-        bill.desc = newDesc.trim();
-        setFixedBillAmountForMonth(bill, selectedMonth, newAmount);
-        persistState({ markModification: true });
-        renderAll();
-      });
-    });
-
-    list.querySelectorAll('[data-delete-fixed]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-delete-fixed');
-        const targetBill = state.fixedBills.find(f => f.id === id);
-        openDeleteConfirmModal({
-          title: 'Excluir Cobrança',
-          message: `Tem certeza de que deseja excluir "${targetBill?.desc || 'esta cobrança'}"?`,
-          onConfirm: () => {
-            state.fixedBills = state.fixedBills.filter(f => f.id !== id);
-            persistState({ markModification: true });
-            renderAll();
-          }
-        });
-      });
-    });
   }
 
   function renderIncomes(activeIncomes) {
-    const list = document.getElementById('incomeList');
-    document.getElementById('incomeCountBadge').textContent = `${activeIncomes.length} entrada(s)`;
+    const badgeEl = document.getElementById('incomeCountBadge');
+    if (badgeEl) {
+      badgeEl.textContent = `${activeIncomes.length} entrada(s)`;
+    }
 
     const totalIncome = roundMoney(
       activeIncomes.reduce((acc, item) => acc + roundMoney(item.amount), 0)
@@ -1603,63 +1998,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (collapsedTotalEl) {
       collapsedTotalEl.textContent = formatBRL(totalIncome);
     }
-
-    if (activeIncomes.length === 0) {
-      list.innerHTML = `<li class="empty-state">Nenhuma receita registrada para este mês.</li>`;
-      return;
-    }
-
-    list.innerHTML = activeIncomes.map(inc => `
-      <li class="item-row">
-        <div class="item-info">
-          <strong>${inc.desc}</strong>
-          <small>${inc.type} • ${inc.recurring ? 'Recorrente mensal' : 'Entrada pontual'}</small>
-        </div>
-        <div class="item-right">
-          <strong style="color: var(--success)">${formatBRL(inc.amount)}</strong>
-          <button type="button" class="btn-icon" data-edit-income="${inc.id}" title="Editar valor ou descrição">&#9998;</button>
-          <button type="button" class="btn-icon" data-delete-income="${inc.id}" title="Excluir receita">&#10005;</button>
-        </div>
-      </li>
-    `).join('');
-
-    list.querySelectorAll('[data-edit-income]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (!ensureAccountSelected()) return;
-        const id = btn.getAttribute('data-edit-income');
-        const inc = state.incomes.find(i => i.id === id);
-        if (!inc) return;
-        const newDesc = prompt('Descrição da receita:', inc.desc);
-        if (newDesc === null) return;
-        const newValRaw = prompt('Novo valor (ex.: 2.663,32):', formatNumberInput(inc.amount));
-        if (newValRaw === null) return;
-        const newAmount = roundMoney(newValRaw);
-        if (!newDesc.trim() || newAmount <= 0) {
-          alert('Informe uma descrição válida e um valor maior que zero.');
-          return;
-        }
-        inc.desc = newDesc.trim();
-        inc.amount = newAmount;
-        persistState({ markModification: true });
-        renderAll();
-      });
-    });
-
-    list.querySelectorAll('[data-delete-income]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-delete-income');
-        const targetIncome = state.incomes.find(i => i.id === id);
-        openDeleteConfirmModal({
-          title: 'Excluir Receita',
-          message: `Tem certeza de que deseja excluir a receita "${targetIncome?.desc || 'selecionada'}"?`,
-          onConfirm: () => {
-            state.incomes = state.incomes.filter(i => i.id !== id);
-            persistState({ markModification: true });
-            renderAll();
-          }
-        });
-      });
-    });
   }
 
   document.getElementById('btnExportCsv').addEventListener('click', () => {
@@ -1672,7 +2010,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     state.purchases.forEach(p => {
-      lines.push(`COMPRA;${p.id};${p.cardId};${p.desc};${String(roundMoney(p.amount)).replace('.', ',')};${p.installments};${p.startMonth};`);
+      lines.push(`COMPRA;${p.id};${p.cardId};${p.desc};${String(roundMoney(p.amount)).replace('.', ',')};${p.installments};${p.startMonth};${p.endMonth || ''}`);
     });
 
     state.fixedBills.forEach(f => {
@@ -1682,11 +2020,11 @@ document.addEventListener('DOMContentLoaded', () => {
         : getFixedBillAmountForMonth(f, selectedMonth);
       const channel = f.channel || (f.method === 'CARD' ? 'Cartão de Crédito' : 'Boleto');
       const instCount = behavior === 'INSTALLMENT' ? Math.max(2, parseInt(f.installments, 10) || 2) : 1;
-      lines.push(`FIXO;${f.id};${f.desc};${f.method};${String(exportVal).replace('.', ',')};${f.day};${f.cardId};${f.startMonth || ''}|${behavior}|${channel}|${instCount}`);
+      lines.push(`FIXO;${f.id};${f.desc};${f.method};${String(exportVal).replace('.', ',')};${f.day};${f.cardId};${f.startMonth || ''}|${behavior}|${channel}|${instCount}|${f.endMonth || ''}`);
     });
 
     state.incomes.forEach(i => {
-      lines.push(`GANHO;${i.id};${i.type};${i.desc};${String(roundMoney(i.amount)).replace('.', ',')};${i.recurring ? 'SIM' : 'NAO'};${i.month};`);
+      lines.push(`GANHO;${i.id};${i.type};${i.desc};${String(roundMoney(i.amount)).replace('.', ',')};${i.recurring ? 'SIM' : 'NAO'};${i.month};${i.endMonth || ''}`);
     });
 
     const csvContent = '\uFEFF' + lines.join('\n');
@@ -1736,14 +2074,16 @@ document.addEventListener('DOMContentLoaded', () => {
             desc: cols[3],
             amount: val,
             installments: parseInt(cols[5], 10) || 1,
-            startMonth: cols[6] || selectedMonth
+            startMonth: clampToLaunchFloor(cols[6] || selectedMonth),
+            endMonth: cols[7] ? clampToLaunchFloor(cols[7]) : ''
           });
         } else if (tipo === 'FIXO') {
           const extraParts = (cols[7] || '').split('|');
-          const startMonth = extraParts[0] || '';
+          const startMonth = clampToLaunchFloor(extraParts[0] || selectedMonth);
           const behavior = normalizeBehavior(extraParts[1]);
           const channel = extraParts[2] || (cols[3] === 'CARD' ? 'Cartão de Crédito' : 'Boleto');
           const installments = behavior === 'INSTALLMENT' ? Math.max(2, parseInt(extraParts[3], 10) || 2) : 1;
+          const endMonth = extraParts[4] ? clampToLaunchFloor(extraParts[4]) : '';
           imported.fixedBills.push({
             id: cols[1],
             desc: cols[2],
@@ -1752,10 +2092,11 @@ document.addEventListener('DOMContentLoaded', () => {
             behavior,
             channel,
             installments,
-            monthlyAmounts: behavior === 'VARIABLE' ? { [selectedMonth]: val } : {},
+            monthlyAmounts: behavior === 'VARIABLE' ? { [clampToLaunchFloor(selectedMonth)]: val } : {},
             day: parseInt(cols[5], 10) || 10,
             cardId: cols[6] || '',
-            startMonth
+            startMonth,
+            endMonth
           });
         } else if (tipo === 'GANHO') {
           imported.incomes.push({
@@ -1764,7 +2105,8 @@ document.addEventListener('DOMContentLoaded', () => {
             desc: cols[3],
             amount: val,
             recurring: cols[5] === 'SIM',
-            month: cols[6] || selectedMonth
+            month: clampToLaunchFloor(cols[6] || selectedMonth),
+            endMonth: cols[7] ? clampToLaunchFloor(cols[7]) : ''
           });
         }
       });
@@ -1780,7 +2122,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   applyMenuLabel();
   bindBankCurrencyInputs();
-  bindCollapsibleButtons();
   syncFixedBehaviorFields();
   initFirebase();
   renderAll();

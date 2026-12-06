@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -7,6 +8,7 @@
   <title>FinBank — Gestão de Cartões, Contas e Renda</title>
   <link rel="stylesheet" href="style.css" />
 </head>
+
 <body>
   <div class="app-container">
     <header class="topbar">
@@ -25,18 +27,14 @@
         </div>
 
         <div class="data-menu-wrapper">
-          <button
-            type="button"
-            id="btnToggleDataMenu"
-            class="btn btn-ghost menu-trigger-btn"
-            aria-expanded="false"
-            aria-controls="dataActionsDrawer"
-          >
+          <button type="button" id="btnToggleDataMenu" class="btn btn-ghost menu-trigger-btn" aria-expanded="false"
+            aria-controls="dataActionsDrawer">
             <span class="menu-hamburger" aria-hidden="true">&#9776;</span>
             <span id="menuTriggerLabel">Menu</span>
           </button>
 
-          <div id="dataActionsDrawer" class="data-actions-drawer hidden" role="region" aria-label="Menu de conta e dados">
+          <div id="dataActionsDrawer" class="data-actions-drawer hidden" role="region"
+            aria-label="Menu de conta e dados">
             <div class="drawer-header">
               <strong id="menuDrawerTitle">Menu</strong>
               <button type="button" id="btnCloseDataMenu" class="btn-icon" title="Fechar menu">&times;</button>
@@ -49,13 +47,8 @@
                   <strong id="drawerAccountName">Nenhuma conta conectada</strong>
                   <small id="drawerAccountMeta">Escolha uma conta no modal para iniciar</small>
                 </div>
-                <button
-                  type="button"
-                  id="btnSwitchAccount"
-                  class="btn-reverse-account"
-                  title="Alternar ou criar conta"
-                  aria-label="Alternar ou criar conta"
-                >
+                <button type="button" id="btnSwitchAccount" class="btn-reverse-account" title="Alternar ou criar conta"
+                  aria-label="Alternar ou criar conta">
                   &#8646;
                 </button>
               </div>
@@ -82,9 +75,11 @@
 
       <div class="header-actions">
         <div class="month-switcher">
-          <button type="button" id="btnPrevMonth" class="btn btn-ghost month-arrow-btn" title="Mês anterior" aria-label="Mês anterior">&lsaquo;</button>
+          <button type="button" id="btnPrevMonth" class="btn btn-ghost month-arrow-btn" title="Mês anterior"
+            aria-label="Mês anterior">&lsaquo;</button>
           <span id="currentMonthLabel" class="month-label">Dezembro de 2026</span>
-          <button type="button" id="btnNextMonth" class="btn btn-ghost month-arrow-btn" title="Próximo mês" aria-label="Próximo mês">&rsaquo;</button>
+          <button type="button" id="btnNextMonth" class="btn btn-ghost month-arrow-btn" title="Próximo mês"
+            aria-label="Próximo mês">&rsaquo;</button>
         </div>
       </div>
     </header>
@@ -145,15 +140,11 @@
             <h2>Cobranças e Despesas</h2>
             <p class="panel-subtitle">Boletos, assinaturas, parcelas e variáveis</p>
           </div>
-          <button
-            type="button"
-            id="btnToggleFixed"
-            class="btn btn-ghost btn-sm"
-            aria-expanded="false"
-            aria-controls="fixedCollapsibleBody"
-          >
-            Expandir
-          </button>
+          <div class="panel-header-right">
+            <button type="button" id="btnOpenFixedDetailsModal" class="btn btn-secondary btn-sm">
+              Ver Detalhes
+            </button>
+          </div>
         </div>
 
         <div id="fixedCollapsedSummary" class="module-total-banner collapsed-module-banner">
@@ -166,20 +157,6 @@
             <span>Recorrentes no Cartão: <strong id="fixedCollapsedInsideCardTotal">R$ 0,00</strong></span>
           </div>
         </div>
-
-        <div id="fixedCollapsibleBody" class="hidden">
-          <div class="mini-totals-row">
-            <div class="mini-total-box">
-              <span>Fora do Cartão</span>
-              <strong id="fixedOutsideTotal">R$ 0,00</strong>
-            </div>
-            <div class="mini-total-box">
-              <span>Recorrentes no Cartão</span>
-              <strong id="fixedInsideCardTotal">R$ 0,00</strong>
-            </div>
-          </div>
-          <ul id="fixedList" class="item-list"></ul>
-        </div>
       </article>
 
       <article class="panel collapsible-panel section-module">
@@ -189,15 +166,8 @@
             <p class="panel-subtitle">Salários, rendas extras e entradas</p>
           </div>
           <div class="panel-header-right">
-            <span id="incomeCountBadge" class="badge">0 entrada(s)</span>
-            <button
-              type="button"
-              id="btnToggleIncome"
-              class="btn btn-ghost btn-sm"
-              aria-expanded="false"
-              aria-controls="incomeCollapsibleBody"
-            >
-              Expandir
+            <button type="button" id="btnOpenIncomeDetailsModal" class="btn btn-secondary btn-sm">
+              Ver Detalhes
             </button>
           </div>
         </div>
@@ -207,10 +177,6 @@
             <span>Total de entradas:</span>
             <strong id="incomeCollapsedTotal" class="income-text">R$ 0,00</strong>
           </div>
-        </div>
-
-        <div id="incomeCollapsibleBody" class="hidden">
-          <ul id="incomeList" class="item-list"></ul>
         </div>
       </article>
     </section>
@@ -234,13 +200,7 @@
         <form id="formNewAccount" class="account-create-form hidden">
           <label>
             Nome da nova conta
-            <input
-              type="text"
-              id="newAccountName"
-              placeholder="Digite apenas o nome..."
-              autocomplete="off"
-              required
-            />
+            <input type="text" id="newAccountName" placeholder="Digite apenas o nome..." autocomplete="off" required />
           </label>
           <div class="account-create-actions">
             <button type="button" id="btnCancelCreateAccount" class="btn btn-ghost">Cancelar</button>
@@ -408,7 +368,8 @@
         <div id="fixedInstallmentRow" class="form-row-3 hidden">
           <label>
             Valor Total (R$)
-            <input type="text" id="fixedTotalInstallmentAmount" class="currency-input" inputmode="decimal" value="0,00" />
+            <input type="text" id="fixedTotalInstallmentAmount" class="currency-input" inputmode="decimal"
+              value="0,00" />
           </label>
           <label>
             Parcelas
@@ -484,6 +445,36 @@
     </div>
   </div>
 
+  <!-- Modal Detalhes de Cobranças e Despesas -->
+  <div id="modalFixedDetails" class="modal-backdrop hidden">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="fixedDetailsModalTitle">Cobranças e Despesas</h3>
+          <p id="fixedDetailsModalSubtitle" class="modal-subtitle"></p>
+        </div>
+        <button type="button" class="btn-icon" data-close-modal="modalFixedDetails">&times;</button>
+      </div>
+      <div id="fixedDetailsModalSummary" class="invoice-modal-summary"></div>
+      <div id="fixedDetailsModalItems" class="invoice-modal-items"></div>
+    </div>
+  </div>
+
+  <!-- Modal Detalhes de Receitas do Mês -->
+  <div id="modalIncomeDetails" class="modal-backdrop hidden">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="incomeDetailsModalTitle">Receitas do Mês</h3>
+          <p id="incomeDetailsModalSubtitle" class="modal-subtitle"></p>
+        </div>
+        <button type="button" class="btn-icon" data-close-modal="modalIncomeDetails">&times;</button>
+      </div>
+      <div id="incomeDetailsModalSummary" class="invoice-modal-summary"></div>
+      <div id="incomeDetailsModalItems" class="invoice-modal-items"></div>
+    </div>
+  </div>
+
   <!-- Modal Confirmação Reset -->
   <div id="modalResetConfirm" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -522,4 +513,5 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="script.js"></script>
 </body>
+
 </html>
