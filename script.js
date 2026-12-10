@@ -1,5 +1,4 @@
 document.addEventListener('DOMContentLoaded', () => {
-  // Substitua pelos dados reais do seu projeto no Firebase Console
   const FIREBASE_CONFIG = {
     apiKey: 'AIzaSyDmOriRwY2mHLP00Z5Pktnse_mk4RFxBrE',
     authDomain: 'finbank-7cbde.firebaseapp.com',
@@ -26,7 +25,12 @@ document.addEventListener('DOMContentLoaded', () => {
   let state = getEmptyState();
   let selectedMonth = LAUNCH_START_MONTH;
   let activeInvoiceCardId = null;
+  let activePurchaseCardId = null;
   let pendingDeleteAction = null;
+  let isCommittedExpanded = false;
+  let isIncomeSummaryExpanded = false;
+  let isFixedPanelExpanded = false;
+  let isIncomePanelExpanded = false;
 
   const modalCloseTimers = new Map();
 
@@ -92,13 +96,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function getAccountStorageKey(accountId) {
     return `${STORAGE_PREFIX}${accountId}`;
-  }
-
-  function getCurrentMonthKey() {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    return `${y}-${m}`;
   }
 
   function shiftMonth(monthKey, delta) {
@@ -284,7 +281,14 @@ document.addEventListener('DOMContentLoaded', () => {
         amount: roundMoney(p.amount),
         installments: Math.max(1, parseInt(p.installments, 10) || 1),
         startMonth: clampToLaunchFloor(p.startMonth || LAUNCH_START_MONTH),
-        endMonth: typeof p.endMonth === 'string' && p.endMonth ? clampToLaunchFloor(p.endMonth) : ''
+        endMonth: typeof p.endMonth === 'string' && p.endMonth ? clampToLaunchFloor(p.endMonth) : '',
+        anticipatedByMonth: p.anticipatedByMonth && typeof p.anticipatedByMonth === 'object'
+          ? Object.fromEntries(
+            Object.entries(p.anticipatedByMonth)
+              .filter(([k]) => !isBeforeLaunchFloor(k))
+              .map(([k, v]) => [k, roundMoney(v)])
+          )
+          : {}
       })) : [],
       fixedBills: Array.isArray(safe.fixedBills) ? safe.fixedBills.map(f => {
         const behavior = normalizeBehavior(f.behavior);
@@ -525,9 +529,9 @@ document.addEventListener('DOMContentLoaded', () => {
         ? `Última edição: ${formatDateTimePtBr(lastModIso)}`
         : 'Conta cadastrada';
       return `
-        <button type="button" class="account-choice-btn" data-select-account="${acc.id}">
+        <button type="button" class="account-choice-btn" data-select-account="${escapeAttr(acc.id)}">
           <div>
-            <strong>${acc.name}</strong>
+            <strong>${escapeAttr(acc.name)}</strong>
             <small>${lastModText}</small>
           </div>
           <span class="badge">Entrar</span>
@@ -631,10 +635,28 @@ document.addEventListener('DOMContentLoaded', () => {
     return true;
   }
 
+  function closeOtherModals(exceptId) {
+    document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+      const otherId = backdrop.id;
+      if (!otherId || otherId === exceptId) return;
+
+      if (!backdrop.classList.contains('hidden')) {
+        if (modalCloseTimers.has(otherId)) {
+          clearTimeout(modalCloseTimers.get(otherId));
+          modalCloseTimers.delete(otherId);
+        }
+        backdrop.classList.add('hidden');
+        backdrop.classList.remove('is-closing');
+      }
+    });
+  }
+
   function openModal(id) {
     if (id !== 'modalAccountSelect' && !ensureAccountSelected()) return;
     const el = document.getElementById(id);
     if (!el) return;
+
+    closeOtherModals(id);
 
     if (modalCloseTimers.has(id)) {
       clearTimeout(modalCloseTimers.get(id));
@@ -643,6 +665,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     el.classList.remove('is-closing');
     el.classList.remove('hidden');
+
+    const card = el.querySelector('.modal-card');
+    if (card) {
+      card.style.animation = 'none';
+      void card.offsetWidth;
+      card.style.animation = '';
+    }
 
     el.querySelectorAll('.currency-input').forEach(input => {
       if (!input.value.trim()) input.value = '0,00';
@@ -671,6 +700,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (id === 'modalCardInvoice') {
       activeInvoiceCardId = null;
+    }
+    if (id === 'modalPurchase') {
+      activePurchaseCardId = null;
     }
     if (id === 'modalDeleteConfirm') {
       pendingDeleteAction = null;
@@ -719,12 +751,12 @@ document.addEventListener('DOMContentLoaded', () => {
     input.setAttribute('aria-label', 'Renomear item');
     input.style.cssText = [
       'width: 100%',
-      'max-width: 280px',
-      'padding: 2px 6px',
+      'max-width: 320px',
+      'padding: 3px 8px',
       'font: inherit',
       'font-weight: 600',
       'color: inherit',
-      'background: rgba(15, 23, 42, 0.9)',
+      'background: rgba(15, 23, 42, 0.92)',
       'border: 1px solid #38bdf8',
       'border-radius: 6px',
       'outline: none'
@@ -795,7 +827,8 @@ document.addEventListener('DOMContentLoaded', () => {
       amount: cleanTotal,
       installments: cleanInstallments,
       startMonth: effectiveStart,
-      endMonth: existingEnd
+      endMonth: existingEnd,
+      anticipatedByMonth: {}
     };
     state.purchases.push(continuationPurchase);
   }
@@ -821,6 +854,50 @@ document.addEventListener('DOMContentLoaded', () => {
         renderAll();
       }
     });
+  }
+
+  function getPurchaseProgressInMonth(purchase, monthKey) {
+    const safeStart = clampToLaunchFloor(purchase.startMonth);
+    const totalInstallments = Math.max(1, parseInt(purchase.installments, 10) || 1);
+    const diff = monthDiff(safeStart, monthKey);
+    const currentIndex = diff + 1;
+    const remainingFromCurrent = Math.max(0, totalInstallments - diff);
+
+    return {
+      totalInstallments,
+      currentIndex,
+      remainingFromCurrent
+    };
+  }
+
+  function anticipatePurchaseInstallments(purchaseId, monthKey, countToAnticipate) {
+    const idx = state.purchases.findIndex(p => p.id === purchaseId);
+    if (idx === -1) return;
+
+    const purchase = state.purchases[idx];
+    const progress = getPurchaseProgressInMonth(purchase, monthKey);
+    const maxAnticipable = progress.remainingFromCurrent;
+    const qty = Math.min(Math.max(1, parseInt(countToAnticipate, 10) || 1), maxAnticipable);
+
+    if (qty <= 0) return;
+
+    const parcelaVal = roundMoney(roundMoney(purchase.amount) / progress.totalInstallments);
+    const anticipatedAmount = roundMoney(parcelaVal * qty);
+    const remainingAfter = progress.totalInstallments - qty;
+
+    if (!purchase.anticipatedByMonth || typeof purchase.anticipatedByMonth !== 'object') {
+      purchase.anticipatedByMonth = {};
+    }
+    const existingAnt = roundMoney(purchase.anticipatedByMonth[monthKey] || 0);
+    purchase.anticipatedByMonth[monthKey] = roundMoney(existingAnt + anticipatedAmount);
+
+    if (remainingAfter <= 0) {
+      state.purchases.splice(idx, 1);
+      return;
+    }
+
+    purchase.installments = remainingAfter;
+    purchase.amount = roundMoney(parcelaVal * remainingAfter);
   }
 
   function openCardInvoiceModal(cardId) {
@@ -869,7 +946,7 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
         <div class="invoice-modal-summary-meta">
           <span>Limite disponível: ${formatBRL(availableLimit)} de ${formatBRL(card.limit)}</span>
-          <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-modal-toggle-invoice="${paidKey}">
+          <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-modal-toggle-invoice="${escapeAttr(paidKey)}">
             ${isPaid ? 'Fatura Paga' : 'Fatura Aberta'}
           </button>
         </div>
@@ -889,28 +966,115 @@ document.addEventListener('DOMContentLoaded', () => {
       if (cardItems.length === 0) {
         itemsEl.innerHTML = `<div class="empty-state">Nenhum lançamento nesta fatura para ${formatMonthLabel(selectedMonth)}.</div>`;
       } else {
-        itemsEl.innerHTML = cardItems.map(item => `
-          <div class="item-row">
-            <div class="item-info">
-              <strong class="item-title-text">${escapeAttr(item.desc)}</strong>
-              <small>${item.installmentLabel}</small>
-            </div>
-            <div class="item-right">
-              <strong>${formatBRL(item.amount)}</strong>
-              ${item.sourceType === 'PURCHASE'
-                ? `
-                  <button type="button" class="btn-icon" data-modal-edit-purchase="${item.id}" title="Renomear a partir deste mês">&#9998;</button>
-                  <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-purchase="${item.id}">Excluir</button>
-                `
-                : `
-                  <button type="button" class="btn-icon" data-modal-edit-fixed="${item.id}" title="Renomear a partir deste mês">&#9998;</button>
-                  <span class="badge">Recorrente</span>
-                `
+        itemsEl.innerHTML = cardItems.map(item => {
+          const canAnticipate =
+            item.sourceType === 'PURCHASE' &&
+            Number.isFinite(item.remainingFromCurrent) &&
+            item.remainingFromCurrent > 1;
+
+          let optionsHtml = '';
+          if (canAnticipate) {
+            for (let k = 1; k <= item.remainingFromCurrent; k++) {
+              const totalAnt = roundMoney(item.unitInstallmentAmount * k);
+              const labelText = k === item.remainingFromCurrent
+                ? `${k}x (Todas restantes) — ${formatBRL(totalAnt)}`
+                : `${k}x parcela(s) — ${formatBRL(totalAnt)}`;
+              optionsHtml += `<option value="${k}">${escapeAttr(labelText)}</option>`;
+            }
+          }
+
+          const editBtnHtml = item.sourceType === 'PURCHASE'
+            ? `<button type="button" class="btn-icon item-pin-right" data-modal-edit-purchase="${escapeAttr(item.id)}" title="Renomear a partir deste mês">&#9998;</button>`
+            : `<button type="button" class="btn-icon item-pin-right" data-modal-edit-fixed="${escapeAttr(item.id)}" title="Renomear a partir deste mês">&#9998;</button>`;
+
+          const bottomRightActionsHtml = item.sourceType === 'PURCHASE'
+            ? `
+              ${canAnticipate
+                ? `<button type="button" class="btn btn-primary btn-sm" data-toggle-prepay="${escapeAttr(item.id)}">Antecipar</button>`
+                : ''
               }
+              <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-purchase="${escapeAttr(item.id)}">Excluir</button>
+            `
+            : `<span class="badge">Recorrente</span>`;
+
+          return `
+            <div class="item-row">
+              <div class="item-header-line">
+                <div class="item-info">
+                  <strong class="item-title-text">${escapeAttr(item.desc)}</strong>
+                  <small>${escapeAttr(item.installmentLabel)}</small>
+                </div>
+                ${editBtnHtml}
+              </div>
+
+              <div class="item-actions-bar">
+                <strong>${formatBRL(item.amount)}</strong>
+                <div class="item-right">
+                  ${bottomRightActionsHtml}
+                </div>
+              </div>
+
+              ${canAnticipate ? `
+                <div class="prepay-panel hidden" data-prepay-box="${escapeAttr(item.id)}">
+                  <div class="prepay-controls">
+                    <label for="prepaySelect_${escapeAttr(item.id)}">Antecipar:</label>
+                    <select id="prepaySelect_${escapeAttr(item.id)}" class="prepay-select" data-prepay-select="${escapeAttr(item.id)}">
+                      ${optionsHtml}
+                    </select>
+                  </div>
+                  <div class="prepay-summary" id="prepaySummary_${escapeAttr(item.id)}">
+                    Soma ${formatBRL(item.unitInstallmentAmount)} na fatura de ${formatMonthLabel(selectedMonth)}.
+                  </div>
+                  <div class="prepay-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" data-cancel-prepay="${escapeAttr(item.id)}">Cancelar</button>
+                    <button type="button" class="btn btn-primary btn-sm" data-confirm-prepay="${escapeAttr(item.id)}">Confirmar Antecipação</button>
+                  </div>
+                </div>
+              ` : ''}
             </div>
-          </div>
-        `).join('');
+          `;
+        }).join('');
       }
+
+      itemsEl.querySelectorAll('[data-toggle-prepay]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-toggle-prepay');
+          const box = itemsEl.querySelector(`[data-prepay-box="${id}"]`);
+          if (box) box.classList.toggle('hidden');
+        });
+      });
+
+      itemsEl.querySelectorAll('[data-cancel-prepay]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-cancel-prepay');
+          const box = itemsEl.querySelector(`[data-prepay-box="${id}"]`);
+          if (box) box.classList.add('hidden');
+        });
+      });
+
+      itemsEl.querySelectorAll('[data-prepay-select]').forEach(sel => {
+        sel.addEventListener('change', () => {
+          const id = sel.getAttribute('data-prepay-select');
+          const qty = parseInt(sel.value, 10) || 1;
+          const targetItem = cardItems.find(it => it.id === id);
+          const summaryBox = itemsEl.querySelector(`#prepaySummary_${id}`);
+          if (targetItem && summaryBox) {
+            const totalAnt = roundMoney(targetItem.unitInstallmentAmount * qty);
+            summaryBox.textContent = `Soma ${formatBRL(totalAnt)} na fatura de ${formatMonthLabel(selectedMonth)}.`;
+          }
+        });
+      });
+
+      itemsEl.querySelectorAll('[data-confirm-prepay]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-confirm-prepay');
+          const sel = itemsEl.querySelector(`[data-prepay-select="${id}"]`);
+          const qty = sel ? (parseInt(sel.value, 10) || 1) : 1;
+          anticipatePurchaseInstallments(id, selectedMonth, qty);
+          persistState({ markModification: true });
+          renderAll();
+        });
+      });
 
       itemsEl.querySelectorAll('[data-modal-edit-purchase]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1074,52 +1238,64 @@ document.addEventListener('DOMContentLoaded', () => {
     const boletoKey = `${selectedMonth}_${f.id}`;
     const isPaid = Boolean(state.paidBoletos[boletoKey]);
 
+    const statusOrCardActionHtml = f.method !== 'CARD'
+      ? `
+        <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-panel-toggle-boleto="${escapeAttr(boletoKey)}">
+          ${isPaid ? 'Pago' : 'Em Aberto'}
+        </button>
+      `
+      : `<span class="badge">Na Fatura</span>`;
+
     return `
       <div class="item-row">
-        <div class="item-info">
-          <div class="item-title-line">
-            <strong class="item-title-text">${escapeAttr(f.desc)}</strong>
-            ${typeBadge}
+        <div class="item-header-line">
+          <div class="item-info">
+            <div class="item-title-line">
+              <strong class="item-title-text">${escapeAttr(f.desc)}</strong>
+              ${typeBadge}
+            </div>
+            <small>${escapeAttr(methodLabel)}</small>
           </div>
-          <small>${methodLabel}</small>
+          <button type="button" class="btn-icon item-pin-right" data-panel-edit-fixed="${escapeAttr(f.id)}" title="Renomear a partir deste mês">&#9998;</button>
         </div>
-        <div class="item-right">
+
+        <div class="item-actions-bar">
           <strong>${formatBRL(displayAmount)}</strong>
-          ${f.method !== 'CARD' ? `
-            <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-modal-toggle-boleto="${boletoKey}">
-              ${isPaid ? 'Pago' : 'Em Aberto'}
-            </button>
-          ` : `<span class="badge">Na Fatura</span>`}
-          <button type="button" class="btn-icon" data-modal-edit-fixed="${f.id}" title="Renomear a partir deste mês">&#9998;</button>
-          <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-fixed="${f.id}">Excluir</button>
+          <div class="item-right">
+            ${statusOrCardActionHtml}
+            <button type="button" class="btn btn-ghost btn-sm" data-panel-delete-fixed="${escapeAttr(f.id)}">Excluir</button>
+          </div>
         </div>
       </div>
     `;
   }
 
-  function bindFixedModalRowEvents(container) {
+  function bindFixedExpandedEvents(container) {
     if (!container) return;
 
-    container.querySelectorAll('[data-modal-toggle-boleto]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const key = btn.getAttribute('data-modal-toggle-boleto');
+    container.querySelectorAll('[data-panel-toggle-boleto]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const key = btn.getAttribute('data-panel-toggle-boleto');
         state.paidBoletos[key] = !state.paidBoletos[key];
         persistState({ markModification: true });
         renderAll();
       });
     });
 
-    container.querySelectorAll('[data-modal-edit-fixed]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-modal-edit-fixed');
+    container.querySelectorAll('[data-panel-edit-fixed]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.getAttribute('data-panel-edit-fixed');
         const rowEl = btn.closest('.item-row');
         editFixedBillInline(rowEl, id);
       });
     });
 
-    container.querySelectorAll('[data-modal-delete-fixed]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-modal-delete-fixed');
+    container.querySelectorAll('[data-panel-delete-fixed]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.getAttribute('data-panel-delete-fixed');
         const targetBill = state.fixedBills.find(f => f.id === id);
         openDeleteConfirmModal({
           title: 'Excluir Cobrança',
@@ -1134,16 +1310,23 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function openFixedDetailsModal() {
-    if (!ensureAccountSelected()) return;
-    renderFixedDetailsModal(true);
-    openModal('modalFixedDetails');
+  function updatePanelGlyph(panelEl, isExpanded) {
+    if (!panelEl) return;
+    panelEl.classList.toggle('is-expanded', isExpanded);
+    panelEl.setAttribute('aria-expanded', String(isExpanded));
+    const glyph = panelEl.querySelector('.expand-glyph-badge');
+    if (glyph) {
+      glyph.textContent = isExpanded ? '+' : '-';
+    }
   }
 
-  function renderFixedDetailsModal(forceRender = false) {
-    const modalEl = document.getElementById('modalFixedDetails');
-    if (!modalEl) return;
-    if (!forceRender && modalEl.classList.contains('hidden')) return;
+  function renderFixedExpandedContent() {
+    const panelEl = document.getElementById('fixedExpandablePanel');
+    const bodyEl = document.getElementById('fixedExpandableBody');
+    const contentEl = document.getElementById('fixedExpandedContent');
+    updatePanelGlyph(panelEl, isFixedPanelExpanded);
+    if (bodyEl) bodyEl.classList.toggle('is-open', isFixedPanelExpanded);
+    if (!contentEl) return;
 
     const byDay = (a, b) => (parseInt(a.day, 10) || 1) - (parseInt(b.day, 10) || 1);
 
@@ -1161,149 +1344,162 @@ document.addEventListener('DOMContentLoaded', () => {
     const insideCardTotal = roundMoney(
       insideCardBills.reduce((acc, f) => acc + getFixedBillAmountForMonth(f, selectedMonth), 0)
     );
-    const totalFixed = roundMoney(outsideTotal + insideCardTotal);
 
-    const subtitleEl = document.getElementById('fixedDetailsModalSubtitle');
-    const summaryEl = document.getElementById('fixedDetailsModalSummary');
-    const itemsEl = document.getElementById('fixedDetailsModalItems');
+    const outsideItemsHtml = outsideBills.length === 0
+      ? `<div class="empty-state">Nenhuma cobrança fora do cartão neste mês.</div>`
+      : outsideBills.map(renderFixedItemRowHtml).join('');
 
-    if (subtitleEl) {
-      subtitleEl.textContent = `Cobranças de ${formatMonthLabel(selectedMonth)} • ${outsideBills.length + insideCardBills.length} item(ns) ativo(s)`;
-    }
+    const insideCardItemsHtml = insideCardBills.length === 0
+      ? `<div class="empty-state">Nenhuma cobrança recorrente no cartão neste mês.</div>`
+      : insideCardBills.map(renderFixedItemRowHtml).join('');
 
-    if (summaryEl) {
-      summaryEl.innerHTML = `
-        <div class="invoice-modal-summary-top">
-          <span>Total geral de cobranças no mês:</span>
-          <strong>${formatBRL(totalFixed)}</strong>
+    contentEl.innerHTML = `
+      <div class="expanded-group-box">
+        <div class="expanded-group-header">
+          <span>Fora do Cartão (${outsideBills.length})</span>
+          <strong>${formatBRL(outsideTotal)}</strong>
         </div>
-      `;
-    }
-
-    if (itemsEl) {
-      const outsideItemsHtml = outsideBills.length === 0
-        ? `<div class="empty-state">Nenhuma cobrança fora do cartão neste mês.</div>`
-        : outsideBills.map(renderFixedItemRowHtml).join('');
-
-      const insideCardItemsHtml = insideCardBills.length === 0
-        ? `<div class="empty-state">Nenhuma cobrança recorrente no cartão neste mês.</div>`
-        : insideCardBills.map(renderFixedItemRowHtml).join('');
-
-      itemsEl.innerHTML = `
-        <div class="invoice-modal-summary">
-          <div class="invoice-modal-summary-top">
-            <span>Fora do Cartão (${outsideBills.length}):</span>
-            <strong>${formatBRL(outsideTotal)}</strong>
-          </div>
-          <div class="invoice-modal-items">
-            ${outsideItemsHtml}
-          </div>
+        <div class="item-list">
+          ${outsideItemsHtml}
         </div>
+      </div>
 
-        <div class="invoice-modal-summary">
-          <div class="invoice-modal-summary-top">
-            <span>No Cartão — Recorrentes (${insideCardBills.length}):</span>
-            <strong>${formatBRL(insideCardTotal)}</strong>
-          </div>
-          <div class="invoice-modal-items">
-            ${insideCardItemsHtml}
-          </div>
+      <div class="expanded-group-box">
+        <div class="expanded-group-header">
+          <span>No Cartão — Recorrentes (${insideCardBills.length})</span>
+          <strong>${formatBRL(insideCardTotal)}</strong>
         </div>
-      `;
+        <div class="item-list">
+          ${insideCardItemsHtml}
+        </div>
+      </div>
+    `;
 
-      bindFixedModalRowEvents(itemsEl);
-    }
+    bindFixedExpandedEvents(contentEl);
   }
 
-  function openIncomeDetailsModal() {
-    if (!ensureAccountSelected()) return;
-    renderIncomeDetailsModal(true);
-    openModal('modalIncomeDetails');
-  }
+  function renderIncomeExpandedContent(activeIncomes) {
+    const panelEl = document.getElementById('incomeExpandablePanel');
+    const bodyEl = document.getElementById('incomeExpandableBody');
+    const contentEl = document.getElementById('incomeExpandedContent');
+    updatePanelGlyph(panelEl, isIncomePanelExpanded);
+    if (bodyEl) bodyEl.classList.toggle('is-open', isIncomePanelExpanded);
+    if (!contentEl) return;
 
-  function renderIncomeDetailsModal(forceRender = false) {
-    const modalEl = document.getElementById('modalIncomeDetails');
-    if (!modalEl) return;
-    if (!forceRender && modalEl.classList.contains('hidden')) return;
+    if (!activeIncomes || activeIncomes.length === 0) {
+      contentEl.innerHTML = `<div class="empty-state">Nenhuma receita registrada para ${formatMonthLabel(selectedMonth)}.</div>`;
+    } else {
+      contentEl.innerHTML = `
+        <div class="item-list">
+          ${activeIncomes.map(inc => `
+            <div class="item-row">
+              <div class="item-header-line">
+                <div class="item-info">
+                  <strong class="item-title-text">${escapeAttr(inc.desc)}</strong>
+                  <small>${escapeAttr(inc.type)} • ${inc.recurring ? 'Recorrente mensal' : 'Entrada pontual'}</small>
+                </div>
+                <button type="button" class="btn-icon item-pin-right" data-panel-edit-income="${escapeAttr(inc.id)}" title="Renomear a partir deste mês">&#9998;</button>
+              </div>
 
-    const data = getMonthData(selectedMonth);
-    const activeIncomes = data.activeIncomes;
-    const totalIncome = data.totalIncome;
-
-    const subtitleEl = document.getElementById('incomeDetailsModalSubtitle');
-    const summaryEl = document.getElementById('incomeDetailsModalSummary');
-    const itemsEl = document.getElementById('incomeDetailsModalItems');
-
-    if (subtitleEl) {
-      subtitleEl.textContent = `Receitas de ${formatMonthLabel(selectedMonth)} • ${activeIncomes.length} entrada(s) ativa(s)`;
-    }
-
-    if (summaryEl) {
-      summaryEl.innerHTML = `
-        <div class="invoice-modal-summary-top">
-          <span>Total de receitas no mês:</span>
-          <strong class="income-text">${formatBRL(totalIncome)}</strong>
-        </div>
-        <div class="invoice-modal-summary-meta">
-          <span>Entradas ativas: ${activeIncomes.length}</span>
-          <span>Mês: ${formatMonthLabel(selectedMonth)}</span>
+              <div class="item-actions-bar">
+                <strong class="income-text">${formatBRL(inc.amount)}</strong>
+                <div class="item-right">
+                  <button type="button" class="btn btn-ghost btn-sm" data-panel-delete-income="${escapeAttr(inc.id)}">Excluir</button>
+                </div>
+              </div>
+            </div>
+          `).join('')}
         </div>
       `;
     }
 
-    if (itemsEl) {
-      if (activeIncomes.length === 0) {
-        itemsEl.innerHTML = `<div class="empty-state">Nenhuma receita registrada para ${formatMonthLabel(selectedMonth)}.</div>`;
-      } else {
-        itemsEl.innerHTML = activeIncomes.map(inc => `
-          <div class="item-row">
-            <div class="item-info">
-              <strong class="item-title-text">${escapeAttr(inc.desc)}</strong>
-              <small>${inc.type} • ${inc.recurring ? 'Recorrente mensal' : 'Entrada pontual'}</small>
-            </div>
-            <div class="item-right">
-              <strong style="color: var(--success)">${formatBRL(inc.amount)}</strong>
-              <button type="button" class="btn-icon" data-modal-edit-income="${inc.id}" title="Renomear a partir deste mês">&#9998;</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-income="${inc.id}">Excluir</button>
-            </div>
-          </div>
-        `).join('');
+    contentEl.querySelectorAll('[data-panel-edit-income]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.getAttribute('data-panel-edit-income');
+        const rowEl = btn.closest('.item-row');
+        editIncomeInline(rowEl, id);
+      });
+    });
+
+    contentEl.querySelectorAll('[data-panel-delete-income]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.getAttribute('data-panel-delete-income');
+        const targetIncome = state.incomes.find(i => i.id === id);
+        openDeleteConfirmModal({
+          title: 'Excluir Receita',
+          message: `Tem certeza de que deseja excluir a receita "${targetIncome?.desc || 'selecionada'}"?`,
+          onConfirm: () => {
+            state.incomes = state.incomes.filter(i => i.id !== id);
+            persistState({ markModification: true });
+            renderAll();
+          }
+        });
+      });
+    });
+  }
+
+  function renderIncomeSummaryBreakdown(activeIncomes) {
+    const wrapEl = document.getElementById('incomeBreakdownWrap');
+    const listEl = document.getElementById('incomeSummaryBreakdownList');
+    if (wrapEl) {
+      wrapEl.classList.toggle('is-open', isIncomeSummaryExpanded);
+    }
+    if (incomeSummaryCard) {
+      incomeSummaryCard.setAttribute('aria-expanded', String(isIncomeSummaryExpanded));
+    }
+    if (!listEl) return;
+
+    if (!activeIncomes || activeIncomes.length === 0) {
+      listEl.innerHTML = `<span class="summary-earnings-empty">Nenhum ganho informado neste mês.</span>`;
+      return;
+    }
+
+    listEl.innerHTML = activeIncomes.map(inc => `
+      <div class="summary-earning-item">
+        <span class="summary-earning-title">${escapeAttr(inc.desc)}</span>
+        <strong class="summary-earning-value">${formatBRL(inc.amount)}</strong>
+      </div>
+    `).join('');
+  }
+
+  const fixedExpandablePanel = document.getElementById('fixedExpandablePanel');
+  if (fixedExpandablePanel) {
+    fixedExpandablePanel.addEventListener('click', (e) => {
+      if (e.target.closest('button, input, select, a, label, .inline-rename-input')) return;
+      isFixedPanelExpanded = !isFixedPanelExpanded;
+      renderFixedExpandedContent();
+    });
+
+    fixedExpandablePanel.addEventListener('keydown', (e) => {
+      if (e.target.closest('input, select, .inline-rename-input')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        isFixedPanelExpanded = !isFixedPanelExpanded;
+        renderFixedExpandedContent();
       }
-
-      itemsEl.querySelectorAll('[data-modal-edit-income]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-modal-edit-income');
-          const rowEl = btn.closest('.item-row');
-          editIncomeInline(rowEl, id);
-        });
-      });
-
-      itemsEl.querySelectorAll('[data-modal-delete-income]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-modal-delete-income');
-          const targetIncome = state.incomes.find(i => i.id === id);
-          openDeleteConfirmModal({
-            title: 'Excluir Receita',
-            message: `Tem certeza de que deseja excluir a receita "${targetIncome?.desc || 'selecionada'}"?`,
-            onConfirm: () => {
-              state.incomes = state.incomes.filter(i => i.id !== id);
-              persistState({ markModification: true });
-              renderAll();
-            }
-          });
-        });
-      });
-    }
+    });
   }
 
-  const btnOpenFixedDetailsModal = document.getElementById('btnOpenFixedDetailsModal');
-  if (btnOpenFixedDetailsModal) {
-    btnOpenFixedDetailsModal.addEventListener('click', openFixedDetailsModal);
-  }
+  const incomeExpandablePanel = document.getElementById('incomeExpandablePanel');
+  if (incomeExpandablePanel) {
+    incomeExpandablePanel.addEventListener('click', (e) => {
+      if (e.target.closest('button, input, select, a, label, .inline-rename-input')) return;
+      isIncomePanelExpanded = !isIncomePanelExpanded;
+      const data = getMonthData(selectedMonth);
+      renderIncomeExpandedContent(data.activeIncomes);
+    });
 
-  const btnOpenIncomeDetailsModal = document.getElementById('btnOpenIncomeDetailsModal');
-  if (btnOpenIncomeDetailsModal) {
-    btnOpenIncomeDetailsModal.addEventListener('click', openIncomeDetailsModal);
+    incomeExpandablePanel.addEventListener('keydown', (e) => {
+      if (e.target.closest('input, select, .inline-rename-input')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        isIncomePanelExpanded = !isIncomePanelExpanded;
+        const data = getMonthData(selectedMonth);
+        renderIncomeExpandedContent(data.activeIncomes);
+      }
+    });
   }
 
   const btnToggleDataMenu = document.getElementById('btnToggleDataMenu');
@@ -1353,6 +1549,50 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  const committedSummaryCard = document.getElementById('committedSummaryCard');
+  const committedBreakdownWrap = document.getElementById('committedBreakdownWrap');
+  const committedInvoiceEl = document.getElementById('committedInvoiceValue');
+  const committedOutsideEl = document.getElementById('committedOutsideValue');
+
+  function toggleCommittedDetails() {
+    if (!committedSummaryCard || !committedBreakdownWrap) return;
+    isCommittedExpanded = !isCommittedExpanded;
+    committedBreakdownWrap.classList.toggle('is-open', isCommittedExpanded);
+    committedSummaryCard.setAttribute('aria-expanded', String(isCommittedExpanded));
+  }
+
+  if (committedSummaryCard) {
+    committedSummaryCard.addEventListener('click', () => {
+      toggleCommittedDetails();
+    });
+
+    committedSummaryCard.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleCommittedDetails();
+      }
+    });
+  }
+
+  const incomeSummaryCard = document.getElementById('incomeSummaryCard');
+  if (incomeSummaryCard) {
+    incomeSummaryCard.addEventListener('click', () => {
+      isIncomeSummaryExpanded = !isIncomeSummaryExpanded;
+      const data = getMonthData(selectedMonth);
+      renderIncomeSummaryBreakdown(data.activeIncomes);
+    });
+
+    incomeSummaryCard.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        isIncomeSummaryExpanded = !isIncomeSummaryExpanded;
+        const data = getMonthData(selectedMonth);
+        renderIncomeSummaryBreakdown(data.activeIncomes);
+      }
+    });
+  }
+
+  const purchaseSelect = document.getElementById('purchaseCardId');
   const purchaseKindSelect = document.getElementById('purchaseKind');
   const purchaseInstallmentRow = document.getElementById('purchaseInstallmentRow');
   const purchaseRecurringRow = document.getElementById('purchaseRecurringRow');
@@ -1365,12 +1605,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!purchaseKindSelect) return;
     const isRecurring = purchaseKindSelect.value === 'RECURRING_CARD';
 
-    purchaseInstallmentRow.classList.toggle('hidden', isRecurring);
-    purchaseRecurringRow.classList.toggle('hidden', !isRecurring);
+    if (purchaseInstallmentRow) purchaseInstallmentRow.classList.toggle('hidden', isRecurring);
+    if (purchaseRecurringRow) purchaseRecurringRow.classList.toggle('hidden', !isRecurring);
 
-    purchaseAmountInput.required = !isRecurring;
-    purchaseRecurringAmountInput.required = isRecurring;
-    purchaseRecurringDayInput.required = isRecurring;
+    if (purchaseAmountInput) purchaseAmountInput.required = !isRecurring;
+    if (purchaseRecurringAmountInput) purchaseRecurringAmountInput.required = isRecurring;
+    if (purchaseRecurringDayInput) purchaseRecurringDayInput.required = isRecurring;
 
     if (purchaseHelperText) {
       purchaseHelperText.textContent = isRecurring
@@ -1436,36 +1676,49 @@ document.addEventListener('DOMContentLoaded', () => {
     fixedBehaviorSelect.addEventListener('change', syncFixedBehaviorFields);
   }
 
-  document.getElementById('btnPrevMonth').addEventListener('click', () => {
-    selectedMonth = shiftMonth(selectedMonth, -1);
-    renderAll();
-  });
-
-  document.getElementById('btnNextMonth').addEventListener('click', () => {
-    selectedMonth = shiftMonth(selectedMonth, 1);
-    renderAll();
-  });
-
-  document.getElementById('btnOpenCardModal').addEventListener('click', () => {
-    openModal('modalCard');
-  });
-
-  document.getElementById('btnOpenPurchaseModal').addEventListener('click', () => {
+  function openPurchaseModalForCard(cardId = '') {
     if (!ensureAccountSelected()) return;
     if (state.cards.length === 0) {
       alert('Cadastre pelo menos um cartão antes de realizar um lançamento.');
       openModal('modalCard');
       return;
     }
+
+    const validCard = state.cards.find(c => c.id === cardId) || state.cards[0];
+    activePurchaseCardId = validCard ? validCard.id : '';
+
     populateCardSelects();
+    if (purchaseSelect && activePurchaseCardId) {
+      purchaseSelect.value = activePurchaseCardId;
+    }
+
+    const cardFieldRow = document.getElementById('purchaseCardFieldRow');
+    if (cardFieldRow) {
+      cardFieldRow.classList.add('hidden');
+    }
+
     if (purchaseKindSelect) {
       purchaseKindSelect.value = 'INSTALLMENT';
     }
     syncPurchaseKindFields();
     openModal('modalPurchase');
+  }
+
+  document.getElementById('btnPrevMonth')?.addEventListener('click', () => {
+    selectedMonth = shiftMonth(selectedMonth, -1);
+    renderAll();
   });
 
-  document.getElementById('btnOpenFixedModal').addEventListener('click', () => {
+  document.getElementById('btnNextMonth')?.addEventListener('click', () => {
+    selectedMonth = shiftMonth(selectedMonth, 1);
+    renderAll();
+  });
+
+  document.getElementById('btnOpenCardModal')?.addEventListener('click', () => {
+    openModal('modalCard');
+  });
+
+  document.getElementById('btnOpenFixedModal')?.addEventListener('click', () => {
     if (!ensureAccountSelected()) return;
     if (fixedBehaviorSelect) {
       fixedBehaviorSelect.value = 'FIXED';
@@ -1474,7 +1727,7 @@ document.addEventListener('DOMContentLoaded', () => {
     openModal('modalFixed');
   });
 
-  document.getElementById('btnOpenIncomeModal').addEventListener('click', () => {
+  document.getElementById('btnOpenIncomeModal')?.addEventListener('click', () => {
     openModal('modalIncome');
   });
 
@@ -1491,12 +1744,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  document.getElementById('incomeType').addEventListener('change', (e) => {
+  document.getElementById('incomeType')?.addEventListener('change', (e) => {
     const recCheckbox = document.getElementById('incomeRecurring');
-    recCheckbox.checked = e.target.value === 'Salário Fixo';
+    if (recCheckbox) {
+      recCheckbox.checked = e.target.value === 'Salário Fixo';
+    }
   });
 
-  document.getElementById('formCard').addEventListener('submit', (e) => {
+  document.getElementById('formCard')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
     const limit = roundMoney(document.getElementById('cardLimit').value);
@@ -1520,13 +1775,18 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAll();
   });
 
-  document.getElementById('formPurchase').addEventListener('submit', (e) => {
+  document.getElementById('formPurchase')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
     const effectiveStart = clampToLaunchFloor(selectedMonth);
     const kind = purchaseKindSelect ? purchaseKindSelect.value : 'INSTALLMENT';
-    const cardId = document.getElementById('purchaseCardId').value;
+    const cardId = activePurchaseCardId || purchaseSelect?.value || '';
     const desc = document.getElementById('purchaseDesc').value.trim();
+
+    if (!cardId) {
+      alert('Cartão não identificado para o lançamento.');
+      return;
+    }
 
     if (kind === 'RECURRING_CARD') {
       const recurringAmount = roundMoney(purchaseRecurringAmountInput.value);
@@ -1562,7 +1822,8 @@ document.addEventListener('DOMContentLoaded', () => {
         amount: totalAmount,
         installments: parseInt(document.getElementById('purchaseInstallments').value, 10),
         startMonth: effectiveStart,
-        endMonth: ''
+        endMonth: '',
+        anticipatedByMonth: {}
       };
       state.purchases.push(newPurchase);
     }
@@ -1570,13 +1831,16 @@ document.addEventListener('DOMContentLoaded', () => {
     persistState({ markModification: true });
     e.target.reset();
     resetCurrencyInputs(e.target);
+    if (purchaseSelect) {
+      purchaseSelect.value = cardId;
+    }
     if (purchaseKindSelect) purchaseKindSelect.value = 'INSTALLMENT';
     syncPurchaseKindFields();
     renderAll();
     updateModalInvoicesTotal();
   });
 
-  document.getElementById('formFixed').addEventListener('submit', (e) => {
+  document.getElementById('formFixed')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
     const effectiveStart = clampToLaunchFloor(selectedMonth);
@@ -1643,7 +1907,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAll();
   });
 
-  document.getElementById('formIncome').addEventListener('submit', (e) => {
+  document.getElementById('formIncome')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!ensureAccountSelected()) return;
     const effectiveStart = clampToLaunchFloor(selectedMonth);
@@ -1670,17 +1934,17 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAll();
   });
 
-  document.getElementById('btnResetDemo').addEventListener('click', () => {
+  document.getElementById('btnResetDemo')?.addEventListener('click', () => {
     if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
     openModal('modalResetConfirm');
   });
 
-  document.getElementById('btnCancelReset').addEventListener('click', () => {
+  document.getElementById('btnCancelReset')?.addEventListener('click', () => {
     closeModal('modalResetConfirm');
   });
 
-  document.getElementById('btnConfirmReset').addEventListener('click', () => {
+  document.getElementById('btnConfirmReset')?.addEventListener('click', () => {
     if (!ensureAccountSelected()) return;
     state = getEmptyState();
     persistState({ markModification: true });
@@ -1689,9 +1953,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   function populateCardSelects() {
-    const purchaseSelect = document.getElementById('purchaseCardId');
     const optionsHtml = state.cards.map(c =>
-      `<option value="${c.id}">${c.bank} • ${c.alias}</option>`
+      `<option value="${escapeAttr(c.id)}">${escapeAttr(c.bank)} • ${escapeAttr(c.alias)}</option>`
     ).join('');
 
     if (purchaseSelect) purchaseSelect.innerHTML = optionsHtml;
@@ -1786,18 +2049,43 @@ document.addEventListener('DOMContentLoaded', () => {
     const monthCardItems = [];
     state.purchases.forEach(p => {
       const safeStart = clampToLaunchFloor(p.startMonth);
-      if (!isWithinMonthBounds(safeStart, p.endMonth, monthKey)) return;
       const diff = monthDiff(safeStart, monthKey);
       const installments = Math.max(1, parseInt(p.installments, 10) || 1);
-      if (diff >= 0 && diff < installments) {
+      const antMap = p.anticipatedByMonth && typeof p.anticipatedByMonth === 'object'
+        ? p.anticipatedByMonth
+        : {};
+      const antVal = roundMoney(antMap[monthKey] || 0);
+
+      const withinBounds = isWithinMonthBounds(safeStart, p.endMonth, monthKey);
+
+      if (withinBounds && diff >= 0 && diff < installments) {
         const parcelaVal = roundMoney(roundMoney(p.amount) / installments);
+        const remainingFromCurrent = installments - diff;
+        const baseLabel = installments > 1 ? `Parcela ${diff + 1}/${installments}` : 'À vista';
+        const labelWithAnt = antVal > 0
+          ? `${baseLabel} (+ ${formatBRL(antVal)} antecipado)`
+          : baseLabel;
+
         monthCardItems.push({
           id: p.id,
           sourceType: 'PURCHASE',
           cardId: p.cardId,
           desc: p.desc,
-          installmentLabel: installments > 1 ? `Parcela ${diff + 1}/${installments}` : 'À vista',
-          amount: parcelaVal
+          installmentLabel: labelWithAnt,
+          amount: roundMoney(parcelaVal + antVal),
+          unitInstallmentAmount: parcelaVal,
+          remainingFromCurrent
+        });
+      } else if (antVal > 0) {
+        monthCardItems.push({
+          id: p.id,
+          sourceType: 'PURCHASE',
+          cardId: p.cardId,
+          desc: p.desc,
+          installmentLabel: 'Antecipação de parcelas',
+          amount: antVal,
+          unitInstallmentAmount: antVal,
+          remainingFromCurrent: 0
         });
       }
     });
@@ -1836,7 +2124,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderAll() {
-    document.getElementById('currentMonthLabel').textContent = formatMonthLabel(selectedMonth);
+    const monthLabelEl = document.getElementById('currentMonthLabel');
+    if (monthLabelEl) {
+      monthLabelEl.textContent = formatMonthLabel(selectedMonth);
+    }
+
     updateActiveAccountHeader();
     populateCardSelects();
 
@@ -1846,10 +2138,19 @@ document.addEventListener('DOMContentLoaded', () => {
       ? Math.min(100, Math.round((data.totalCommitted / data.totalIncome) * 100))
       : 0;
 
-    document.getElementById('totalIncomeValue').textContent = formatBRL(data.totalIncome);
-    document.getElementById('totalExpenseValue').textContent = formatBRL(data.totalCommitted);
-    document.getElementById('expenseDetailText').textContent =
-      `Faturas: ${formatBRL(data.totalInvoices)} | Fora do cartão: ${formatBRL(data.totalBoletos)}`;
+    const totalIncomeEl = document.getElementById('totalIncomeValue');
+    if (totalIncomeEl) totalIncomeEl.textContent = formatBRL(data.totalIncome);
+
+    const totalExpenseEl = document.getElementById('totalExpenseValue');
+    if (totalExpenseEl) totalExpenseEl.textContent = formatBRL(data.totalCommitted);
+
+    if (committedInvoiceEl) {
+      committedInvoiceEl.textContent = formatBRL(data.totalInvoices);
+    }
+
+    if (committedOutsideEl) {
+      committedOutsideEl.textContent = formatBRL(data.totalBoletos);
+    }
 
     const cardsPanelTotalEl = document.getElementById('cardsPanelTotalValue');
     if (cardsPanelTotalEl) {
@@ -1857,26 +2158,39 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const freeEl = document.getElementById('freeBalanceValue');
-    freeEl.textContent = formatBRL(freeBalance);
-    freeEl.style.color = freeBalance >= 0 ? 'var(--success)' : 'var(--danger)';
+    if (freeEl) {
+      freeEl.textContent = formatBRL(freeBalance);
+      freeEl.style.color = freeBalance >= 0 ? 'var(--success)' : 'var(--danger)';
+    }
 
     const barEl = document.getElementById('commitmentBar');
-    barEl.style.width = `${pct}%`;
-    barEl.style.backgroundColor = pct > 85 ? 'var(--danger)' : pct > 65 ? 'var(--warning)' : 'var(--success)';
-    document.getElementById('commitmentText').textContent = `${pct}% da renda comprometida no mês`;
+    if (barEl) {
+      barEl.style.width = `${pct}%`;
+      barEl.style.backgroundColor = pct > 85 ? 'var(--danger)' : pct > 65 ? 'var(--warning)' : 'var(--success)';
+    }
+
+    const commitmentTextEl = document.getElementById('commitmentText');
+    if (commitmentTextEl) {
+      commitmentTextEl.textContent = `${pct}% da renda comprometida no mês`;
+    }
 
     renderCards(data.monthCardItems);
     renderFixedBills();
     renderIncomes(data.activeIncomes);
+    renderIncomeSummaryBreakdown(data.activeIncomes);
+    renderFixedExpandedContent();
+    renderIncomeExpandedContent(data.activeIncomes);
     updateModalInvoicesTotal();
     renderCardInvoiceModal(false);
-    renderFixedDetailsModal(false);
-    renderIncomeDetailsModal(false);
   }
 
   function renderCards(monthCardItems) {
     const grid = document.getElementById('cardsGrid');
-    document.getElementById('cardsCountBadge').textContent = `${state.cards.length} cartão(ões)`;
+    const badgeEl = document.getElementById('cardsCountBadge');
+    if (badgeEl) {
+      badgeEl.textContent = `${state.cards.length} cartão(ões)`;
+    }
+    if (!grid) return;
 
     if (state.cards.length === 0) {
       grid.innerHTML = `<div class="empty-state">Nenhum cartão cadastrado. Clique em <strong>+ Novo Cartão</strong> para começar.</div>`;
@@ -1897,10 +2211,13 @@ document.addEventListener('DOMContentLoaded', () => {
         <article class="bank-card ${getBankThemeClass(card.bank)}">
           <div class="bank-card-top">
             <div>
-              <div class="bank-name">${card.bank}</div>
-              <div class="card-alias">${card.alias}</div>
+              <div class="bank-name">${escapeAttr(card.bank)}</div>
+              <div class="card-alias">${escapeAttr(card.alias)}</div>
             </div>
-            <button type="button" class="btn-icon" data-delete-card="${card.id}" title="Excluir cartão">&#128465;</button>
+            <div class="card-top-actions">
+              <button type="button" class="btn-icon card-add-btn" data-add-purchase-card="${escapeAttr(card.id)}" title="Lançar compra neste cartão">+</button>
+              <button type="button" class="btn-icon" data-delete-card="${escapeAttr(card.id)}" title="Excluir cartão">&#128465;</button>
+            </div>
           </div>
 
           <div class="card-invoice-box">
@@ -1909,19 +2226,25 @@ document.addEventListener('DOMContentLoaded', () => {
             <span>Limite disponível: ${formatBRL(availableLimit)} de ${formatBRL(card.limit)}</span>
           </div>
 
-          <button type="button" class="btn btn-sm card-expand-btn" data-expand-card="${card.id}">
+          <button type="button" class="btn btn-sm card-expand-btn" data-expand-card="${escapeAttr(card.id)}">
             Expandir Fatura (${cardItems.length})
           </button>
 
           <div class="bank-card-footer">
             <span>Fecha dia ${card.closeDay} • Vence dia ${card.dueDay}</span>
-            <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-toggle-invoice="${paidKey}">
+            <button type="button" class="status-pill ${isPaid ? 'status-paid' : 'status-open'}" data-toggle-invoice="${escapeAttr(paidKey)}">
               ${isPaid ? 'Fatura Paga' : 'Fatura Aberta'}
             </button>
           </div>
         </article>
       `;
     }).join('');
+
+    grid.querySelectorAll('[data-add-purchase-card]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        openPurchaseModalForCard(btn.getAttribute('data-add-purchase-card'));
+      });
+    });
 
     grid.querySelectorAll('[data-expand-card]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1952,6 +2275,9 @@ document.addEventListener('DOMContentLoaded', () => {
             state.fixedBills = state.fixedBills.filter(f => f.cardId !== id);
             if (activeInvoiceCardId === id) {
               closeModal('modalCardInvoice');
+            }
+            if (activePurchaseCardId === id) {
+              activePurchaseCardId = null;
             }
             persistState({ markModification: true });
             renderAll();
@@ -2000,7 +2326,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  document.getElementById('btnExportCsv').addEventListener('click', () => {
+  document.getElementById('btnExportCsv')?.addEventListener('click', () => {
     if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
     const lines = ['TIPO;ID;CAMPO1;CAMPO2;VALOR;EXTRA1;EXTRA2;EXTRA3'];
@@ -2039,7 +2365,7 @@ document.addEventListener('DOMContentLoaded', () => {
     URL.revokeObjectURL(url);
   });
 
-  document.getElementById('inputImportCsv').addEventListener('change', (e) => {
+  document.getElementById('inputImportCsv')?.addEventListener('change', (e) => {
     if (!ensureAccountSelected()) return;
     setDataDrawerOpen(false);
     const file = e.target.files[0];
@@ -2075,7 +2401,8 @@ document.addEventListener('DOMContentLoaded', () => {
             amount: val,
             installments: parseInt(cols[5], 10) || 1,
             startMonth: clampToLaunchFloor(cols[6] || selectedMonth),
-            endMonth: cols[7] ? clampToLaunchFloor(cols[7]) : ''
+            endMonth: cols[7] ? clampToLaunchFloor(cols[7]) : '',
+            anticipatedByMonth: {}
           });
         } else if (tipo === 'FIXO') {
           const extraParts = (cols[7] || '').split('|');

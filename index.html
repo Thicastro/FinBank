@@ -85,20 +85,9 @@
     </header>
 
     <div class="overview-and-actions">
-      <section class="summary-grid">
-        <article class="summary-card">
-          <span class="summary-label">Receita Mensal</span>
-          <strong id="totalIncomeValue" class="summary-value income-text">R$ 0,00</strong>
-          <small class="summary-sub">Entradas ativas no mês</small>
-        </article>
-
-        <article class="summary-card">
-          <span class="summary-label">Total Comprometido</span>
-          <strong id="totalExpenseValue" class="summary-value expense-text">R$ 0,00</strong>
-          <small id="expenseDetailText" class="summary-sub">Faturas: R$ 0,00 | Fora do cartão: R$ 0,00</small>
-        </article>
-
-        <article class="summary-card">
+      <section class="summary-grid" id="summaryGrid">
+        <!-- Saldo no topo -->
+        <article class="summary-card summary-card-top">
           <span class="summary-label">Saldo Livre Estimado</span>
           <strong id="freeBalanceValue" class="summary-value">R$ 0,00</strong>
           <div class="progress-wrap">
@@ -106,6 +95,40 @@
           </div>
           <small id="commitmentText" class="summary-sub">0% da renda comprometida no mês</small>
         </article>
+
+        <!-- Receita e Total Comprometido divididos em dois logo abaixo -->
+        <div class="summary-pair">
+          <article id="incomeSummaryCard" class="summary-card summary-card-expandable" role="button" tabindex="0"
+            aria-expanded="false" aria-controls="incomeBreakdownWrap" title="Clique para ver os ganhos do mês">
+            <span class="summary-label">Receita Mensal</span>
+            <strong id="totalIncomeValue" class="summary-value income-text">R$ 0,00</strong>
+            <div id="incomeBreakdownWrap" class="card-collapse-wrap">
+              <div class="card-collapse-inner">
+                <div id="incomeSummaryBreakdownList" class="summary-earnings-list"></div>
+              </div>
+            </div>
+          </article>
+
+          <article id="committedSummaryCard" class="summary-card summary-card-expandable" role="button" tabindex="0"
+            aria-expanded="false" aria-controls="committedBreakdownWrap" title="Clique para ver o detalhamento">
+            <span class="summary-label">Total Comprometido</span>
+            <strong id="totalExpenseValue" class="summary-value expense-text">R$ 0,00</strong>
+            <div id="committedBreakdownWrap" class="card-collapse-wrap">
+              <div class="card-collapse-inner">
+                <div class="committed-breakdown-list">
+                  <div class="committed-row">
+                    <span class="committed-row-label">Fatura</span>
+                    <strong id="committedInvoiceValue" class="committed-row-value">R$ 0,00</strong>
+                  </div>
+                  <div class="committed-row">
+                    <span class="committed-row-label">Fora do cartão</span>
+                    <strong id="committedOutsideValue" class="committed-row-value">R$ 0,00</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
       </section>
 
       <section class="quick-actions-bar" aria-label="Ações rápidas">
@@ -115,14 +138,13 @@
     </div>
 
     <section class="panel section-module">
-      <div class="module-top-header">
-        <h2>Cartões e Faturas Mensais</h2>
+      <div class="module-top-header cards-top-header">
+        <h2>Faturas dos Cartões</h2>
         <span id="cardsCountBadge" class="badge">0 cartão(ões)</span>
       </div>
 
       <div class="module-action-row">
         <button type="button" id="btnOpenCardModal" class="btn btn-primary">+ Novo Cartão</button>
-        <button type="button" id="btnOpenPurchaseModal" class="btn btn-secondary">+ Lançar no Cartão</button>
       </div>
 
       <div class="module-total-banner">
@@ -134,17 +156,14 @@
     </section>
 
     <section class="bottom-grid">
-      <article class="panel collapsible-panel section-module">
-        <div class="module-top-header">
+      <article id="fixedExpandablePanel" class="panel collapsible-panel section-module panel-expandable"
+        role="button" tabindex="0" aria-expanded="false" aria-controls="fixedExpandableBody">
+        <div class="module-top-header expandable-panel-header">
           <div>
             <h2>Cobranças e Despesas</h2>
             <p class="panel-subtitle">Boletos, assinaturas, parcelas e variáveis</p>
           </div>
-          <div class="panel-header-right">
-            <button type="button" id="btnOpenFixedDetailsModal" class="btn btn-secondary btn-sm">
-              Ver Detalhes
-            </button>
-          </div>
+          <span class="expand-glyph-badge" aria-hidden="true">-</span>
         </div>
 
         <div id="fixedCollapsedSummary" class="module-total-banner collapsed-module-banner">
@@ -157,19 +176,22 @@
             <span>Recorrentes no Cartão: <strong id="fixedCollapsedInsideCardTotal">R$ 0,00</strong></span>
           </div>
         </div>
+
+        <div id="fixedExpandableBody" class="card-collapse-wrap">
+          <div class="card-collapse-inner">
+            <div id="fixedExpandedContent" class="panel-expanded-content"></div>
+          </div>
+        </div>
       </article>
 
-      <article class="panel collapsible-panel section-module">
-        <div class="module-top-header">
+      <article id="incomeExpandablePanel" class="panel collapsible-panel section-module panel-expandable"
+        role="button" tabindex="0" aria-expanded="false" aria-controls="incomeExpandableBody">
+        <div class="module-top-header expandable-panel-header">
           <div>
             <h2>Receitas do Mês</h2>
             <p class="panel-subtitle">Salários, rendas extras e entradas</p>
           </div>
-          <div class="panel-header-right">
-            <button type="button" id="btnOpenIncomeDetailsModal" class="btn btn-secondary btn-sm">
-              Ver Detalhes
-            </button>
-          </div>
+          <span class="expand-glyph-badge" aria-hidden="true">-</span>
         </div>
 
         <div id="incomeCollapsedSummary" class="module-total-banner collapsed-module-banner">
@@ -178,12 +200,18 @@
             <strong id="incomeCollapsedTotal" class="income-text">R$ 0,00</strong>
           </div>
         </div>
+
+        <div id="incomeExpandableBody" class="card-collapse-wrap">
+          <div class="card-collapse-inner">
+            <div id="incomeExpandedContent" class="panel-expanded-content"></div>
+          </div>
+        </div>
       </article>
     </section>
   </div>
 
   <!-- Modal de Seleção e Criação de Conta -->
-  <div id="modalAccountSelect" class="modal-backdrop">
+  <div id="modalAccountSelect" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-header">
         <h3>Contas</h3>
@@ -274,10 +302,12 @@
         <strong id="modalInvoicesTotalValue">R$ 0,00</strong>
       </div>
       <form id="formPurchase" class="modal-form">
-        <label>
-          Cartão
-          <select id="purchaseCardId" required></select>
-        </label>
+        <div id="purchaseCardFieldRow" class="hidden">
+          <label>
+            Cartão
+            <select id="purchaseCardId"></select>
+          </label>
+        </div>
         <label>
           Tipo de Lançamento
           <select id="purchaseKind">
@@ -442,36 +472,6 @@
       </div>
       <div id="invoiceModalSummary" class="invoice-modal-summary"></div>
       <div id="invoiceModalItems" class="invoice-modal-items"></div>
-    </div>
-  </div>
-
-  <!-- Modal Detalhes de Cobranças e Despesas -->
-  <div id="modalFixedDetails" class="modal-backdrop hidden">
-    <div class="modal-card modal-card-lg">
-      <div class="modal-header">
-        <div>
-          <h3 id="fixedDetailsModalTitle">Cobranças e Despesas</h3>
-          <p id="fixedDetailsModalSubtitle" class="modal-subtitle"></p>
-        </div>
-        <button type="button" class="btn-icon" data-close-modal="modalFixedDetails">&times;</button>
-      </div>
-      <div id="fixedDetailsModalSummary" class="invoice-modal-summary"></div>
-      <div id="fixedDetailsModalItems" class="invoice-modal-items"></div>
-    </div>
-  </div>
-
-  <!-- Modal Detalhes de Receitas do Mês -->
-  <div id="modalIncomeDetails" class="modal-backdrop hidden">
-    <div class="modal-card modal-card-lg">
-      <div class="modal-header">
-        <div>
-          <h3 id="incomeDetailsModalTitle">Receitas do Mês</h3>
-          <p id="incomeDetailsModalSubtitle" class="modal-subtitle"></p>
-        </div>
-        <button type="button" class="btn-icon" data-close-modal="modalIncomeDetails">&times;</button>
-      </div>
-      <div id="incomeDetailsModalSummary" class="invoice-modal-summary"></div>
-      <div id="incomeDetailsModalItems" class="invoice-modal-items"></div>
     </div>
   </div>
 
