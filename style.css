@@ -13,7 +13,9 @@
   --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -581,15 +583,22 @@ body {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
 }
 
+.committed-row:last-child,
+.summary-earning-item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+/* Igual ao estilo dos títulos dos cabeçalhos (.summary-label) */
 .committed-row-label,
 .summary-earning-title {
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 400;
-  color: var(--text);
-  padding-bottom: 4px;
-  border-bottom: 1px dashed rgba(148, 163, 184, 0.22);
+  color: var(--muted);
   word-break: break-word;
 }
 
@@ -601,7 +610,7 @@ body {
 }
 
 .committed-row-value {
-  color: var(--text);
+  color: #f87171;
 }
 
 .summary-earning-value {
@@ -609,9 +618,9 @@ body {
 }
 
 .summary-earnings-empty {
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 400;
-  color: var(--text);
+  color: var(--muted);
   padding: 4px 0;
 }
 
@@ -749,13 +758,15 @@ body {
   font-weight: 700;
 }
 
+/* Botão Novo Cartão preenchendo toda a linha de forma responsiva */
 .module-action-row {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: 1fr;
   gap: 10px;
 }
 
 .module-action-row .btn {
+  width: 100%;
   min-height: 44px;
 }
 

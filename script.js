@@ -120,6 +120,30 @@ document.addEventListener('DOMContentLoaded', () => {
     return isBeforeLaunchFloor(monthKey) ? LAUNCH_START_MONTH : monthKey;
   }
 
+  function computeInitialMonthFromDueDates(currentState) {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonthNum = now.getMonth() + 1;
+    const todayDay = now.getDate();
+    const currentMonthKey = `${currentYear}-${String(currentMonthNum).padStart(2, '0')}`;
+
+    const cards = Array.isArray(currentState?.cards) ? currentState.cards : [];
+    const dueDays = cards
+      .map(c => parseInt(c.dueDay, 10))
+      .filter(d => Number.isFinite(d) && d >= 1 && d <= 31);
+
+    if (dueDays.length === 0) {
+      return clampToLaunchFloor(currentMonthKey);
+    }
+
+    const maxDueDay = Math.max(...dueDays);
+    const targetMonthKey = todayDay >= maxDueDay
+      ? shiftMonth(currentMonthKey, 1)
+      : currentMonthKey;
+
+    return clampToLaunchFloor(targetMonthKey);
+  }
+
   function formatMonthLabel(monthKey) {
     const [y, m] = monthKey.split('-').map(Number);
     const date = new Date(y, m - 1, 1);
@@ -436,6 +460,7 @@ document.addEventListener('DOMContentLoaded', () => {
           activeAccount = { ...activeAccount, name: resolvedName };
         }
         state = normalizeState(data);
+        selectedMonth = computeInitialMonthFromDueDates(state);
         saveLocalAccountState(accountId, state);
         renderAll();
         setSyncStatus('Firebase sincronizado');
@@ -449,6 +474,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         await db.collection(FIRESTORE_COLLECTION).doc(accountId).set(initialPayload);
         state = normalizeState(initialPayload);
+        selectedMonth = computeInitialMonthFromDueDates(state);
         saveLocalAccountState(accountId, state);
         renderAll();
         setSyncStatus('Conta salva no Firebase');
@@ -565,6 +591,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function selectAccount(account) {
     activeAccount = account;
     state = loadLocalAccountState(account.id);
+    selectedMonth = computeInitialMonthFromDueDates(state);
     closeAccountGateModal();
     renderAll();
     await loadAccountFromFirestore(account.id);
@@ -907,6 +934,75 @@ document.addEventListener('DOMContentLoaded', () => {
     openModal('modalCardInvoice');
   }
 
+  function renderInvoiceItemRowHtml(item) {
+    const canAnticipate =
+      item.sourceType === 'PURCHASE' &&
+      Number.isFinite(item.remainingFromCurrent) &&
+      item.remainingFromCurrent > 1;
+
+    let optionsHtml = '';
+    if (canAnticipate) {
+      for (let k = 1; k <= item.remainingFromCurrent; k++) {
+        const totalAnt = roundMoney(item.unitInstallmentAmount * k);
+        const labelText = k === item.remainingFromCurrent
+          ? `${k}x (Todas restantes) — ${formatBRL(totalAnt)}`
+          : `${k}x parcela(s) — ${formatBRL(totalAnt)}`;
+        optionsHtml += `<option value="${k}">${escapeAttr(labelText)}</option>`;
+      }
+    }
+
+    const editBtnHtml = item.sourceType === 'PURCHASE'
+      ? `<button type="button" class="btn-icon item-pin-right" data-modal-edit-purchase="${escapeAttr(item.id)}" title="Renomear a partir deste mês">&#9998;</button>`
+      : `<button type="button" class="btn-icon item-pin-right" data-modal-edit-fixed="${escapeAttr(item.id)}" title="Renomear a partir deste mês">&#9998;</button>`;
+
+    const bottomRightActionsHtml = item.sourceType === 'PURCHASE'
+      ? `
+        ${canAnticipate
+          ? `<button type="button" class="btn btn-primary btn-sm" data-toggle-prepay="${escapeAttr(item.id)}">Antecipar</button>`
+          : ''
+        }
+        <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-purchase="${escapeAttr(item.id)}">Excluir</button>
+      `
+      : `<span class="badge">Recorrente</span>`;
+
+    return `
+      <div class="item-row">
+        <div class="item-header-line">
+          <div class="item-info">
+            <strong class="item-title-text">${escapeAttr(item.desc)}</strong>
+            <small>${escapeAttr(item.installmentLabel)}</small>
+          </div>
+          ${editBtnHtml}
+        </div>
+
+        <div class="item-actions-bar">
+          <strong>${formatBRL(item.amount)}</strong>
+          <div class="item-right">
+            ${bottomRightActionsHtml}
+          </div>
+        </div>
+
+        ${canAnticipate ? `
+          <div class="prepay-panel hidden" data-prepay-box="${escapeAttr(item.id)}">
+            <div class="prepay-controls">
+              <label for="prepaySelect_${escapeAttr(item.id)}">Antecipar:</label>
+              <select id="prepaySelect_${escapeAttr(item.id)}" class="prepay-select" data-prepay-select="${escapeAttr(item.id)}">
+                ${optionsHtml}
+              </select>
+            </div>
+            <div class="prepay-summary" id="prepaySummary_${escapeAttr(item.id)}">
+              Soma ${formatBRL(item.unitInstallmentAmount)} na fatura de ${formatMonthLabel(selectedMonth)}.
+            </div>
+            <div class="prepay-actions">
+              <button type="button" class="btn btn-ghost btn-sm" data-cancel-prepay="${escapeAttr(item.id)}">Cancelar</button>
+              <button type="button" class="btn btn-primary btn-sm" data-confirm-prepay="${escapeAttr(item.id)}">Confirmar Antecipação</button>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
   function renderCardInvoiceModal(forceRender = false) {
     const modalEl = document.getElementById('modalCardInvoice');
     if (!modalEl) return;
@@ -921,6 +1017,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const data = getMonthData(selectedMonth);
     const cardItems = data.monthCardItems.filter(item => item.cardId === card.id);
+    const recurringItems = cardItems.filter(item => item.sourceType === 'FIXED_CARD');
+    const installmentItems = cardItems.filter(item => item.sourceType !== 'FIXED_CARD');
+
+    const recurringTotal = roundMoney(
+      recurringItems.reduce((sum, item) => sum + roundMoney(item.amount), 0)
+    );
+    const installmentTotal = roundMoney(
+      installmentItems.reduce((sum, item) => sum + roundMoney(item.amount), 0)
+    );
     const invoiceTotal = roundMoney(
       cardItems.reduce((sum, item) => sum + roundMoney(item.amount), 0)
     );
@@ -966,74 +1071,35 @@ document.addEventListener('DOMContentLoaded', () => {
       if (cardItems.length === 0) {
         itemsEl.innerHTML = `<div class="empty-state">Nenhum lançamento nesta fatura para ${formatMonthLabel(selectedMonth)}.</div>`;
       } else {
-        itemsEl.innerHTML = cardItems.map(item => {
-          const canAnticipate =
-            item.sourceType === 'PURCHASE' &&
-            Number.isFinite(item.remainingFromCurrent) &&
-            item.remainingFromCurrent > 1;
+        const recurringHtml = recurringItems.length === 0
+          ? `<div class="empty-state">Nenhuma cobrança recorrente nesta fatura.</div>`
+          : recurringItems.map(renderInvoiceItemRowHtml).join('');
 
-          let optionsHtml = '';
-          if (canAnticipate) {
-            for (let k = 1; k <= item.remainingFromCurrent; k++) {
-              const totalAnt = roundMoney(item.unitInstallmentAmount * k);
-              const labelText = k === item.remainingFromCurrent
-                ? `${k}x (Todas restantes) — ${formatBRL(totalAnt)}`
-                : `${k}x parcela(s) — ${formatBRL(totalAnt)}`;
-              optionsHtml += `<option value="${k}">${escapeAttr(labelText)}</option>`;
-            }
-          }
+        const installmentHtml = installmentItems.length === 0
+          ? `<div class="empty-state">Nenhuma compra parcelada ou à vista nesta fatura.</div>`
+          : installmentItems.map(renderInvoiceItemRowHtml).join('');
 
-          const editBtnHtml = item.sourceType === 'PURCHASE'
-            ? `<button type="button" class="btn-icon item-pin-right" data-modal-edit-purchase="${escapeAttr(item.id)}" title="Renomear a partir deste mês">&#9998;</button>`
-            : `<button type="button" class="btn-icon item-pin-right" data-modal-edit-fixed="${escapeAttr(item.id)}" title="Renomear a partir deste mês">&#9998;</button>`;
-
-          const bottomRightActionsHtml = item.sourceType === 'PURCHASE'
-            ? `
-              ${canAnticipate
-                ? `<button type="button" class="btn btn-primary btn-sm" data-toggle-prepay="${escapeAttr(item.id)}">Antecipar</button>`
-                : ''
-              }
-              <button type="button" class="btn btn-ghost btn-sm" data-modal-delete-purchase="${escapeAttr(item.id)}">Excluir</button>
-            `
-            : `<span class="badge">Recorrente</span>`;
-
-          return `
-            <div class="item-row">
-              <div class="item-header-line">
-                <div class="item-info">
-                  <strong class="item-title-text">${escapeAttr(item.desc)}</strong>
-                  <small>${escapeAttr(item.installmentLabel)}</small>
-                </div>
-                ${editBtnHtml}
-              </div>
-
-              <div class="item-actions-bar">
-                <strong>${formatBRL(item.amount)}</strong>
-                <div class="item-right">
-                  ${bottomRightActionsHtml}
-                </div>
-              </div>
-
-              ${canAnticipate ? `
-                <div class="prepay-panel hidden" data-prepay-box="${escapeAttr(item.id)}">
-                  <div class="prepay-controls">
-                    <label for="prepaySelect_${escapeAttr(item.id)}">Antecipar:</label>
-                    <select id="prepaySelect_${escapeAttr(item.id)}" class="prepay-select" data-prepay-select="${escapeAttr(item.id)}">
-                      ${optionsHtml}
-                    </select>
-                  </div>
-                  <div class="prepay-summary" id="prepaySummary_${escapeAttr(item.id)}">
-                    Soma ${formatBRL(item.unitInstallmentAmount)} na fatura de ${formatMonthLabel(selectedMonth)}.
-                  </div>
-                  <div class="prepay-actions">
-                    <button type="button" class="btn btn-ghost btn-sm" data-cancel-prepay="${escapeAttr(item.id)}">Cancelar</button>
-                    <button type="button" class="btn btn-primary btn-sm" data-confirm-prepay="${escapeAttr(item.id)}">Confirmar Antecipação</button>
-                  </div>
-                </div>
-              ` : ''}
+        itemsEl.innerHTML = `
+          <div class="expanded-group-box">
+            <div class="expanded-group-header">
+              <span>Cobranças Recorrentes (${recurringItems.length})</span>
+              <strong>${formatBRL(recurringTotal)}</strong>
             </div>
-          `;
-        }).join('');
+            <div class="item-list">
+              ${recurringHtml}
+            </div>
+          </div>
+
+          <div class="expanded-group-box">
+            <div class="expanded-group-header">
+              <span>Compras Parceladas / À Vista (${installmentItems.length})</span>
+              <strong>${formatBRL(installmentTotal)}</strong>
+            </div>
+            <div class="item-list">
+              ${installmentHtml}
+            </div>
+          </div>
+        `;
       }
 
       itemsEl.querySelectorAll('[data-toggle-prepay]').forEach(btn => {
