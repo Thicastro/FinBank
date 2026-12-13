@@ -32,6 +32,10 @@ document.addEventListener('DOMContentLoaded', () => {
   let isFixedPanelExpanded = false;
   let isIncomePanelExpanded = false;
 
+  let accumulatedDeltaAmount = 0;
+  let deltaHideTimer = null;
+  let totalPulseTimer = null;
+
   const modalCloseTimers = new Map();
 
   function slugifyAccountId(name) {
@@ -120,6 +124,11 @@ document.addEventListener('DOMContentLoaded', () => {
     return isBeforeLaunchFloor(monthKey) ? LAUNCH_START_MONTH : monthKey;
   }
 
+  function extractRecordTimestamp(id) {
+    const match = String(id || '').match(/(\d{10,})/);
+    return match ? parseInt(match[1], 10) : 0;
+  }
+
   function computeInitialMonthFromDueDates(currentState) {
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -136,8 +145,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return clampToLaunchFloor(currentMonthKey);
     }
 
-    const maxDueDay = Math.max(...dueDays);
-    const targetMonthKey = todayDay >= maxDueDay
+    const firstDueDay = Math.min(...dueDays);
+    const targetMonthKey = todayDay >= firstDueDay
       ? shiftMonth(currentMonthKey, 1)
       : currentMonthKey;
 
@@ -647,6 +656,80 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function clearPurchaseAddedFeedback() {
+    accumulatedDeltaAmount = 0;
+    if (deltaHideTimer) {
+      clearTimeout(deltaHideTimer);
+      deltaHideTimer = null;
+    }
+    if (totalPulseTimer) {
+      clearTimeout(totalPulseTimer);
+      totalPulseTimer = null;
+    }
+    const pill = document.getElementById('purchaseDeltaBadge');
+    if (pill) pill.remove();
+
+    const modalTotalEl = document.getElementById('modalInvoicesTotalValue');
+    if (modalTotalEl) modalTotalEl.classList.remove('is-invoice-updated');
+  }
+
+  function triggerPurchaseAddedAnimation(addedMonthAmount) {
+    const cleanAdded = roundMoney(addedMonthAmount);
+    if (cleanAdded <= 0) return;
+
+    const modalTotalEl = document.getElementById('modalInvoicesTotalValue');
+    if (!modalTotalEl || !modalTotalEl.parentNode) return;
+
+    accumulatedDeltaAmount = roundMoney(accumulatedDeltaAmount + cleanAdded);
+
+    let wrapper = modalTotalEl.parentElement;
+    if (!wrapper.classList.contains('modal-invoice-total-group')) {
+      const group = document.createElement('span');
+      group.className = 'modal-invoice-total-group';
+      modalTotalEl.parentNode.insertBefore(group, modalTotalEl);
+      group.appendChild(modalTotalEl);
+      wrapper = group;
+    }
+
+    let pill = document.getElementById('purchaseDeltaBadge');
+    if (!pill && wrapper) {
+      pill = document.createElement('span');
+      pill.id = 'purchaseDeltaBadge';
+      pill.className = 'invoice-delta-pill';
+      pill.setAttribute('aria-live', 'polite');
+      wrapper.insertBefore(pill, modalTotalEl);
+    }
+
+    if (pill) {
+      pill.textContent = `+ ${formatBRL(accumulatedDeltaAmount)}`;
+      pill.style.animation = 'none';
+      void pill.offsetWidth;
+      pill.style.animation = '';
+    }
+
+    modalTotalEl.classList.remove('is-invoice-updated');
+    void modalTotalEl.offsetWidth;
+    modalTotalEl.classList.add('is-invoice-updated');
+
+    if (totalPulseTimer) {
+      clearTimeout(totalPulseTimer);
+    }
+    totalPulseTimer = setTimeout(() => {
+      modalTotalEl.classList.remove('is-invoice-updated');
+      totalPulseTimer = null;
+    }, 700);
+
+    if (deltaHideTimer) {
+      clearTimeout(deltaHideTimer);
+    }
+    deltaHideTimer = setTimeout(() => {
+      accumulatedDeltaAmount = 0;
+      const currentPill = document.getElementById('purchaseDeltaBadge');
+      if (currentPill) currentPill.remove();
+      deltaHideTimer = null;
+    }, 2250);
+  }
+
   function updateModalInvoicesTotal() {
     const modalTotalEl = document.getElementById('modalInvoicesTotalValue');
     if (!modalTotalEl) return;
@@ -704,6 +787,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!input.value.trim()) input.value = '0,00';
     });
     if (id === 'modalPurchase') {
+      clearPurchaseAddedFeedback();
       updateModalInvoicesTotal();
     }
   }
@@ -730,6 +814,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (id === 'modalPurchase') {
       activePurchaseCardId = null;
+      clearPurchaseAddedFeedback();
     }
     if (id === 'modalDeleteConfirm') {
       pendingDeleteAction = null;
@@ -1018,7 +1103,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const data = getMonthData(selectedMonth);
     const cardItems = data.monthCardItems.filter(item => item.cardId === card.id);
     const recurringItems = cardItems.filter(item => item.sourceType === 'FIXED_CARD');
-    const installmentItems = cardItems.filter(item => item.sourceType !== 'FIXED_CARD');
+    const installmentItems = cardItems
+      .filter(item => item.sourceType !== 'FIXED_CARD')
+      .sort((a, b) => {
+        const monthCmp = String(b.startMonth || '').localeCompare(String(a.startMonth || ''));
+        if (monthCmp !== 0) return monthCmp;
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
 
     const recurringTotal = roundMoney(
       recurringItems.reduce((sum, item) => sum + roundMoney(item.amount), 0)
@@ -1071,25 +1162,25 @@ document.addEventListener('DOMContentLoaded', () => {
       if (cardItems.length === 0) {
         itemsEl.innerHTML = `<div class="empty-state">Nenhum lançamento nesta fatura para ${formatMonthLabel(selectedMonth)}.</div>`;
       } else {
-        const recurringHtml = recurringItems.length === 0
-          ? `<div class="empty-state">Nenhuma cobrança recorrente nesta fatura.</div>`
-          : recurringItems.map(renderInvoiceItemRowHtml).join('');
-
         const installmentHtml = installmentItems.length === 0
           ? `<div class="empty-state">Nenhuma compra parcelada ou à vista nesta fatura.</div>`
           : installmentItems.map(renderInvoiceItemRowHtml).join('');
 
-        itemsEl.innerHTML = `
-          <div class="expanded-group-box">
-            <div class="expanded-group-header">
-              <span>Cobranças Recorrentes (${recurringItems.length})</span>
-              <strong>${formatBRL(recurringTotal)}</strong>
+        const recurringSectionHtml = recurringItems.length > 0
+          ? `
+            <div class="expanded-group-box">
+              <div class="expanded-group-header">
+                <span>Cobranças Recorrentes (${recurringItems.length})</span>
+                <strong>${formatBRL(recurringTotal)}</strong>
+              </div>
+              <div class="item-list">
+                ${recurringItems.map(renderInvoiceItemRowHtml).join('')}
+              </div>
             </div>
-            <div class="item-list">
-              ${recurringHtml}
-            </div>
-          </div>
+          `
+          : '';
 
+        itemsEl.innerHTML = `
           <div class="expanded-group-box">
             <div class="expanded-group-header">
               <span>Compras Parceladas / À Vista (${installmentItems.length})</span>
@@ -1099,6 +1190,8 @@ document.addEventListener('DOMContentLoaded', () => {
               ${installmentHtml}
             </div>
           </div>
+
+          ${recurringSectionHtml}
         `;
       }
 
@@ -1854,6 +1947,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    let addedMonthAmount = 0;
+
     if (kind === 'RECURRING_CARD') {
       const recurringAmount = roundMoney(purchaseRecurringAmountInput.value);
       const day = parseInt(purchaseRecurringDayInput.value, 10) || 10;
@@ -1875,8 +1970,12 @@ document.addEventListener('DOMContentLoaded', () => {
         startMonth: effectiveStart,
         endMonth: ''
       });
+      if (!isBeforeLaunchFloor(selectedMonth) && monthDiff(effectiveStart, selectedMonth) >= 0) {
+        addedMonthAmount = recurringAmount;
+      }
     } else {
       const totalAmount = roundMoney(purchaseAmountInput.value);
+      const installmentsCount = Math.max(1, parseInt(document.getElementById('purchaseInstallments').value, 10) || 1);
       if (!desc || totalAmount <= 0) {
         alert('Informe uma descrição e um valor total maior que zero.');
         return;
@@ -1886,12 +1985,16 @@ document.addEventListener('DOMContentLoaded', () => {
         cardId,
         desc,
         amount: totalAmount,
-        installments: parseInt(document.getElementById('purchaseInstallments').value, 10),
+        installments: installmentsCount,
         startMonth: effectiveStart,
         endMonth: '',
         anticipatedByMonth: {}
       };
       state.purchases.push(newPurchase);
+      const diffFromStart = monthDiff(effectiveStart, selectedMonth);
+      if (!isBeforeLaunchFloor(selectedMonth) && diffFromStart >= 0 && diffFromStart < installmentsCount) {
+        addedMonthAmount = roundMoney(totalAmount / installmentsCount);
+      }
     }
 
     persistState({ markModification: true });
@@ -1904,6 +2007,9 @@ document.addEventListener('DOMContentLoaded', () => {
     syncPurchaseKindFields();
     renderAll();
     updateModalInvoicesTotal();
+    if (addedMonthAmount > 0) {
+      triggerPurchaseAddedAnimation(addedMonthAmount);
+    }
   });
 
   document.getElementById('formFixed')?.addEventListener('submit', (e) => {
@@ -2115,6 +2221,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const monthCardItems = [];
     state.purchases.forEach(p => {
       const safeStart = clampToLaunchFloor(p.startMonth);
+      const createdAt = extractRecordTimestamp(p.id);
       const diff = monthDiff(safeStart, monthKey);
       const installments = Math.max(1, parseInt(p.installments, 10) || 1);
       const antMap = p.anticipatedByMonth && typeof p.anticipatedByMonth === 'object'
@@ -2137,6 +2244,8 @@ document.addEventListener('DOMContentLoaded', () => {
           sourceType: 'PURCHASE',
           cardId: p.cardId,
           desc: p.desc,
+          startMonth: safeStart,
+          createdAt,
           installmentLabel: labelWithAnt,
           amount: roundMoney(parcelaVal + antVal),
           unitInstallmentAmount: parcelaVal,
@@ -2148,6 +2257,8 @@ document.addEventListener('DOMContentLoaded', () => {
           sourceType: 'PURCHASE',
           cardId: p.cardId,
           desc: p.desc,
+          startMonth: safeStart,
+          createdAt,
           installmentLabel: 'Antecipação de parcelas',
           amount: antVal,
           unitInstallmentAmount: antVal,

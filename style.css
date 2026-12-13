@@ -1492,3 +1492,62 @@ body {
   background: rgba(255, 255, 255, 0.28);
   color: #fff;
 }
+
+.modal-invoice-total-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.invoice-delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  animation: deltaPopInOut 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.modal-invoices-total-value.is-invoice-updated {
+  animation: invoiceTotalPulse 0.65s ease;
+}
+
+@keyframes deltaPopInOut {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+}
+
+@keyframes invoiceTotalPulse {
+  0% {
+    transform: scale(1);
+    color: inherit;
+  }
+  35% {
+    transform: scale(1.06);
+    color: #34d399;
+  }
+  100% {
+    transform: scale(1);
+    color: inherit;
+  }
+}
